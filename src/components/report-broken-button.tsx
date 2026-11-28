@@ -48,6 +48,37 @@ function markReported(info: ReportBrokenInfo): void {
 }
 
 /**
+ * tudo39: traduz a resposta do PHP ({ok, error, http, detail}) para uma
+ * frase que o cliente (e o dono, no teste) entende — sem ela, um 403
+ * ("bot bloqueado / sem /start") e um 401 ("token inválido") pareciam
+ * o mesmo "não foi possível enviar".
+ */
+function describeFailure(
+  data: { error?: string; http?: number; detail?: string } | null,
+): string {
+  if (!data) return "Não foi possível enviar agora — tente de novo.";
+  if (data.error === "not_configured")
+    return "Telegram não configurado no admin — preencha o token e o ID do chat em Servidor Sigma → Notificações Telegram.";
+  const http = data.http ?? 0;
+  const detail = (data.detail ?? "").trim();
+  if (http === 401)
+    return "Token do bot inválido (HTTP 401) — revise o token no admin.";
+  if (http === 403)
+    return (
+      "O bot não consegue te escrever no Telegram (HTTP 403) — abra o bot no Telegram e toque em Iniciar." +
+      (detail ? ` (${detail})` : "")
+    );
+  if (http === 400)
+    return (
+      "O Telegram recusou a mensagem (HTTP 400)." +
+      (detail ? ` ${detail}` : "")
+    );
+  if (http > 0)
+    return `O Telegram devolveu HTTP ${http}.` + (detail ? ` ${detail}` : "");
+  return "Não foi possível enviar agora — tente de novo.";
+}
+
+/**
  * tudo29: botão "Avisar que não funcionou" — só aparece na tela de erro
  * de reprodução, e só quando o dono configurou o Telegram no admin
  * (`me.report_broken` = true). Depois do clique vira "Aviso enviado ✓"
@@ -72,12 +103,18 @@ export function ReportBrokenButton({
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">(() =>
     alreadyReported(info) ? "sent" : "idle",
   );
+  /* tudo39: o motivo real da falha, em linguagem simples — antes o botão
+     só dizia "Não foi possível enviar" e o erro (HTTP + detalhe do
+     Telegram, que o PHP já devolve) ficava invisível, então ninguém
+     sabia se era token inválido, bot sem /start ou outra coisa. */
+  const [failDetail, setFailDetail] = useState<string | null>(null);
 
   if (!enabled) return null;
 
   const send = async () => {
     if (state === "sending" || state === "sent") return;
     setState("sending");
+    setFailDetail(null);
     try {
       const res = await fetch("/api/report-broken", {
         method: "POST",
@@ -91,14 +128,21 @@ export function ReportBrokenButton({
           episode: info.episode ?? 0,
         }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        http?: number;
+        detail?: string;
+      } | null;
       if (res.ok && data?.ok === true) {
         markReported(info);
         setState("sent");
       } else {
+        setFailDetail(describeFailure(data));
         setState("failed");
       }
     } catch {
+      setFailDetail("Sem conexão com o servidor — tente de novo.");
       setState("failed");
     }
   };
@@ -115,7 +159,16 @@ export function ReportBrokenButton({
     <span className="flex w-full flex-col items-center gap-1">
       <button
         type="button"
-        onClick={send}
+        onClick={(event) => {
+          /* tudo39: o clique NÃO pode subir para o player — a superfície
+             de toque (play/pause) e o poke dos controles ficam acima/ao
+             redor, e um toque que chegasse lá fazia a tela "piscar" e
+             voltar para a mesma tela de erro. */
+          event.stopPropagation();
+          void send();
+        }}
+        onPointerUp={(event) => event.stopPropagation()}
+        onTouchStart={(event) => event.stopPropagation()}
         disabled={state === "sending"}
         className="w-full rounded-xl bg-[#e50914] px-5 py-3.5 text-[15px] font-bold leading-snug text-white shadow-lg transition hover:bg-[#f6121d] active:scale-[0.99] disabled:opacity-60"
       >
@@ -124,7 +177,9 @@ export function ReportBrokenButton({
           : "⚠️ Não conseguiu assistir? Toque aqui e avise o suporte!"}
       </button>
       {state === "failed" && (
-        <span className="text-[12px] text-white/60">Não foi possível enviar agora — tente de novo.</span>
+        <span className="text-[12px] leading-relaxed text-white/60">
+          {failDetail ?? "Não foi possível enviar agora — tente de novo."}
+        </span>
       )}
     </span>
   );
