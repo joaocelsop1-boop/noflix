@@ -51,13 +51,6 @@ export default function LoginPage() {
       setPlanFromSite(plano);
       setMode("register");
     }
-    /* tudo39: quem veio do quiz do site já digitou nome + WhatsApp lá —
-       a URL traz ?nome=...&whatsapp=... e o cadastro já abre preenchido,
-       sem o cliente ter que digitar tudo de novo. */
-    const nome = params.get("nome");
-    if (nome) setName(nome);
-    const zap = params.get("whatsapp");
-    if (zap) setWhatsapp(zap);
   }, []);
 
   /* tudo26: o formulário renderiza IMEDIATO — antes a página mostrava

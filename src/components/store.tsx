@@ -225,6 +225,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const toastId = useRef(0);
 
   useEffect(() => {
+    // tudo40: o portão de perfis ("Crie sua conta") nunca pode bloquear a
+    // entrada — o perfil padrão só era criado na página de login (tudo34),
+    // então quem abria o app direto, pelo APK ou com a sessão restaurada
+    // caía nessa tela e tinha que digitar o nome DE NOVO (depois do quiz).
+    // Garante o perfil aqui também, na hidratação: a store já nasce com
+    // ele e o portão nem chega a aparecer. No /login não cria — lá o login
+    // cria o perfil com o nome da conta (tudo34).
+    if (typeof window !== "undefined" && !window.location.pathname.endsWith("/login")) {
+      ensureDefaultProfile();
+    }
     const storedProfiles = read<Record<string, unknown>[]>("nf.profiles", []).map(migrateProfile);
     const storedProfile = read<Record<string, unknown> | null>("nf.profile", null);
 
