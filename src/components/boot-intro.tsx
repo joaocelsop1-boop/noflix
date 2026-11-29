@@ -18,10 +18,16 @@
  */
 
 const SCRIPT = `(function(){
-  var el = document.getElementById('nf-boot');
+  /* tudo49: kill() consulta o DOM de novo a cada chamada e usa el.remove()
+     (nunca lança quando o nó já saiu do DOM). Antes, o removeChild com a
+     referência guardada no closure lançava "Failed to execute 'removeChild'
+     on 'Node'" quando a hidratação do React já tinha tirado o #nf-boot —
+     o erro estourava na tela de login ("Recuperando automaticamente"). */
   function kill(){
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-    el = null;
+    try {
+      var el = document.getElementById('nf-boot');
+      if (el) el.remove();
+    } catch (e) { /* remove() não lança; o classList abaixo sempre roda */ }
     document.documentElement.classList.add('nf-ready');
   }
   try {

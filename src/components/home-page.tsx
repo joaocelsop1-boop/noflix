@@ -157,7 +157,7 @@ export function HomePage() {
         <main>
           {/* skeleton da inicial: herói + fileiras, para a tela não parecer
               travada enquanto o catálogo do painel carrega */}
-          <div className="relative h-[74svh] min-h-[440px] w-full animate-pulse bg-[#1b1b1b] md:h-[88svh] md:min-h-[560px]">
+          <div className="relative h-[74svh] min-h-[440px] w-full animate-pulse bg-[#1b1b1b] md:h-[88svh] md:min-h-[600px]">
             <div className="absolute inset-x-0 bottom-[13%] px-4 md:px-12">
               <div className="h-4 w-32 rounded bg-white/10" />
               <div className="mt-4 h-12 w-3/4 max-w-[520px] rounded bg-white/10 md:h-16" />

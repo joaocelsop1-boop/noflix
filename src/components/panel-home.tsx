@@ -62,7 +62,7 @@ function HeroThumb({
       aria-label={`Mostrar ${cleanTitle(entry.name).title}`}
       aria-current={active}
       className={cn(
-        "h-11 w-11 shrink-0 overflow-hidden rounded-full transition md:h-[52px] md:w-[52px]",
+        "h-9 w-9 shrink-0 overflow-hidden rounded-full transition md:h-[52px] md:w-[52px]",
         active
           ? "ring-2 ring-white ring-offset-2 ring-offset-black/60"
           : "opacity-70 ring-1 ring-white/30 hover:opacity-100 hover:ring-white/60",
@@ -256,7 +256,9 @@ export async function fetchPanelHomeTop10(
   return { topMovies, topSeries };
 }
 
-function panelPlayUrl(entry: CatalogueEntry): string {
+/** URL de play do painel — exportada para o modal de detalhe (title-modal)
+ * usar o mesmo destino que o cartão (tudo49). */
+export function panelPlayUrl(entry: CatalogueEntry): string {
   const type = entry.panel?.type ?? entry.kind;
   const id = entry.panel?.id ?? entry.tmdbId;
   // tudo22: leva o ano do catálogo na URL — sem ele a página de detalhe
@@ -302,6 +304,12 @@ export function PanelPosterCard({
   playUrl?: string;
 }) {
   const router = useRouter();
+  /* tudo49: o clique abre o DETALHE (modal) — o cartão logado ia direto
+     para o play e o usuário nunca via a tela de detalhe (o visitante,
+     com o PosterCard do TMDB, sempre viu). A retomada ("Continuar
+     assistindo", que passa playUrl) continua indo direto para o play,
+     no minuto/episódio certo. */
+  const { openPanel } = useStore();
   /* tudo36: só resolve o TMDB quando o card entra na tela — a home
      montava ~200 cards de uma vez e a rajada estourava o limite do TMDB
      (40 req/10s); os 429 viravam null cacheado e a prateleira "Séries"
@@ -339,7 +347,11 @@ export function PanelPosterCard({
     <div ref={inViewRef} className="w-[var(--nf-card-w,186px)] shrink-0 snap-start">
       <button
         type="button"
-        onClick={() => router.push(playUrl ?? panelPlayUrl(entry))}
+        aria-label={displayName}
+        onClick={() => {
+          if (playUrl) router.push(playUrl);
+          else openPanel(entry);
+        }}
         className={cn(
           "group relative block w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
           "aspect-[2/3] hover:z-10 hover:scale-[1.05] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]",
@@ -356,11 +368,21 @@ export function PanelPosterCard({
             className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
           />
         ) : (
+          /* tudo49: placeholder quando não há capa em lugar nenhum (TMDB
+             sem match + capa do painel morta/ausente). Antes era só a
+             inicial + título; agora informa também o tipo e o ano, para
+             o cartão continuar útil em vez de parecer quebrado. Não há
+             pôster inventado: quando o TMDB resolve depois, a capa entra
+             (o useEffect reseta `broken` quando `img` muda). */
           <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#2a2a2a] to-[#111] p-2 text-center">
             <span>
               <span className="block text-[44px] font-bold leading-none neon-text">{initial}</span>
               <span className="mt-2 block text-[11px] font-medium leading-tight text-white/80">
                 {displayName}
+              </span>
+              <span className="mt-1 block text-[10px] font-medium uppercase tracking-[0.14em] text-white/45">
+                {entry.kind === "series" ? "Série" : "Filme"}
+                {year ? ` · ${year}` : ""}
               </span>
             </span>
           </span>
@@ -502,7 +524,8 @@ function PanelRow({
  * Top 10 do painel, estilo Netflix: número grande ao lado de cada capa
  * (mesmo visual .rank-numeral do Top 10 de filmes). A ordem é a do painel
  * — não é "mais assistidas", o painel não manda visualizações. Clique abre
- * o play do título (na série, com o seletor de temporada/episódio).
+ * o detalhe do título (tudo49); o play — na série, com o seletor de
+ * temporada/episódio — fica dentro do modal.
  */
 function PanelTop10Row({
   title,
@@ -730,7 +753,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
     activeMeta && activeMeta.genres.length > 0 ? activeMeta.genres : heroGenres(active);
 
   return (
-    <section className="relative h-[80svh] min-h-[520px] w-full overflow-hidden md:h-[88svh] md:min-h-[560px]">
+    <section className="relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
       {bg && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -758,17 +781,22 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
       <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
-      <div className="absolute inset-x-0 bottom-[18%] z-10 px-4 md:bottom-[21%] md:px-12">
+      {/* tudo49: mesmo teto do herói do visitante (billboard.tsx) — o bloco
+          de texto é ancorado embaixo e, com título em 3 linhas, subia até
+          o cabeçalho fixo e se misturava com logo/links. Título com no
+          máximo 2 linhas + teto top-24/md:top-28: nada do herói pode
+          pintar acima do cabeçalho. */}
+      <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
         <div key={`copy-${active.key}`} className="max-w-[640px]">
-          <div className="mb-3">
+          <div className="mb-2 md:mb-3">
             <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
               {active.kind === "series" ? "Série" : "Filme"}
             </span>
           </div>
-          <h1 className="font-display text-[clamp(1.9rem,6vw,5.2rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+          <h1 className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
             {displayName}
           </h1>
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
             {displayRating ? (
               <span className="flex items-center gap-1 font-semibold text-white">
                 <span className="text-[#ffc107]">★</span>
@@ -789,7 +817,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             </span>
           </div>
           {displayOverview ? (
-            <div className="mt-4 max-w-[520px]">
+            <div className="mt-3 max-w-[520px] md:mt-4">
               <p
                 className={cn(
                   "text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:text-[15px]",
@@ -809,7 +837,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               )}
             </div>
           ) : null}
-          <div className="mt-7 flex flex-wrap items-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
             <button
               type="button"
               onClick={() => router.push(panelPlayUrl(active))}
@@ -827,9 +855,12 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
       {slides.length > 1 && (
         /* tudo24: z-20 + espaço próprio — a fileira de baixo (que sobe com
            -mt) cobria as bolinhas e roubava o clique. Sem o -mt, elas ficam
-           dentro do herói, clicáveis. */
-        <div className="absolute inset-x-0 bottom-3 z-20 flex justify-center md:bottom-5">
-          <div className="no-scrollbar flex max-w-full items-center gap-2 overflow-x-auto px-4 md:gap-3">
+           dentro do herói, clicáveis.
+           tudo49: mesma correção da faixa do herói do visitante — bolinhas
+           menores no mobile e mx-auto + w-max em vez de justify-center,
+           para a faixa rolar a partir da primeira quando não cabe na tela. */
+        <div className="absolute inset-x-0 bottom-3 z-20 flex md:bottom-5">
+          <div className="no-scrollbar mx-auto flex w-max max-w-full items-center gap-2 overflow-x-auto px-4 md:gap-3">
             {slides.map((s, i) => (
               <HeroThumb
                 key={s.key}

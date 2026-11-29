@@ -68,7 +68,7 @@ export function Billboard() {
   const saved = inList(active.slug);
 
   return (
-    <section className="relative h-[80svh] min-h-[520px] w-full overflow-hidden md:h-[88svh] md:min-h-[560px]">
+    <section className="relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
       {/* per-slide backdrop — cross-fades, never leaves a black hole */}
       <AnimatePresence initial={false}>
         <motion.div
@@ -112,8 +112,14 @@ export function Billboard() {
       <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
-      {/* content — one keyed block, so backdrop and copy always agree */}
-      <div className="absolute inset-x-0 bottom-[18%] z-10 px-4 md:bottom-[21%] md:px-12">
+      {/* content — one keyed block, so backdrop and copy always agree.
+          tudo49: o bloco é ancorado embaixo (bottom) e cresce para cima —
+          com título em 3 linhas ele subia até o cabeçalho fixo e o texto
+          aparecia atrás da logo/links ("tudo misturado"). Agora o título
+          tem no máximo 2 linhas (line-clamp) e fonte menor, e o bloco tem
+          teto (top-24/md:top-28 + overflow-hidden): nada do herói pode
+          pintar acima do cabeçalho, mesmo no pior caso. */}
+      <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={`copy-${active.slug}`}
@@ -124,7 +130,7 @@ export function Billboard() {
             className="max-w-[640px]"
           >
             <motion.div variants={stagger} initial="hidden" animate="show">
-              <motion.div variants={rise} className="mb-3">
+              <motion.div variants={rise} className="mb-2 md:mb-3">
                 <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
                   {active.anime ? "Anime" : active.kind === "series" ? "Série" : "Filme"}
                 </span>
@@ -137,14 +143,14 @@ export function Billboard() {
 
               <motion.h1
                 variants={rise}
-                className="font-display text-[clamp(1.9rem,6vw,5.2rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]"
+                className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]"
               >
                 {active.name}
               </motion.h1>
 
               <motion.div
                 variants={rise}
-                className="mt-4 flex flex-wrap items-center gap-3 text-[13px] text-white/85"
+                className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-white/85 md:mt-4"
               >
                 <span className="font-semibold text-[#46d369]">{active.match}% Match</span>
                 {active.rating ? (
@@ -165,12 +171,12 @@ export function Billboard() {
 
               <motion.p
                 variants={rise}
-                className="mt-4 line-clamp-3 hidden max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] sm:block md:text-[15px]"
+                className="mt-3 line-clamp-3 hidden max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] sm:block md:mt-4 md:text-[15px]"
               >
                 {active.overview}
               </motion.p>
 
-              <motion.div variants={rise} className="mt-7 flex flex-wrap items-center gap-3">
+              <motion.div variants={rise} className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
                 <button
                   type="button"
                   onClick={() => router.push(appUrl(`/watch/${active.kind}/${active.slug}`))}
@@ -221,9 +227,15 @@ export function Billboard() {
 
       {/* miniaturas circulares dos destaques (estilo Pobreflix) — elas SAO a
           navegacao do carrossel: a ativa ganha anel branco, clicar troca na hora.
-          tudo24: z-20 — nada pode cobrir as bolinhas e roubar o clique. */}
-      <div className="absolute inset-x-0 bottom-3 z-20 flex justify-center md:bottom-5">
-        <div className="no-scrollbar flex max-w-full items-center gap-2 overflow-x-auto px-4 md:gap-3">
+          tudo24: z-20 — nada pode cobrir as bolinhas e roubar o clique.
+          tudo49: no celular as bolinhas eram h-11 (9 × 44px + gaps = ~490px,
+          mais larga que a tela de 390px) e o justify-center do pai cortava
+          as da esquerda sem deixar rolar até elas (overflow centrado não
+          rola para a esquerda). Agora são menores no mobile (h-9) e a faixa
+          usa mx-auto + w-max: centraliza quando cabe, rola a partir da
+          primeira quando não cabe. */}
+      <div className="absolute inset-x-0 bottom-3 z-20 flex md:bottom-5">
+        <div className="no-scrollbar mx-auto flex w-max max-w-full items-center gap-2 overflow-x-auto px-4 md:gap-3">
           {features.map((f, i) => (
             <button
               key={f.slug}
@@ -232,7 +244,7 @@ export function Billboard() {
               aria-current={i === index}
               onClick={() => go(i)}
               className={cn(
-                "h-11 w-11 shrink-0 overflow-hidden rounded-full transition md:h-[52px] md:w-[52px]",
+                "h-9 w-9 shrink-0 overflow-hidden rounded-full transition md:h-[52px] md:w-[52px]",
                 i === index
                   ? "ring-2 ring-white ring-offset-2 ring-offset-black/60"
                   : "opacity-70 ring-1 ring-white/30 hover:opacity-100 hover:ring-white/60",

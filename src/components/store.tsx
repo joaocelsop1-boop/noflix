@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { AvatarId, MaturityLevel } from "@/lib/avatars";
 import { ACCENTS } from "@/lib/avatars";
+import type { CatalogueEntry } from "@/lib/catalogue";
 import { isPlayerId, type PlayerId, type Quality } from "@/lib/players";
 
 export type Profile = {
@@ -104,6 +105,11 @@ type Store = {
   clearEverything: () => void;
   activeSlug: string | null;
   openTitle: (slug: string | null) => void;
+  /** tudo49: detalhe do painel — o modal do TMDB (activeSlug) não resolve
+      entradas do painel (não estão no catálogo curado), então o cartão do
+      painel abre o seu próprio modal com a entrada inteira. */
+  activePanel: CatalogueEntry | null;
+  openPanel: (entry: CatalogueEntry | null) => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   toast: (message: string) => void;
@@ -220,6 +226,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [progress, setProgressState] = useState<Record<string, WatchProgress>>({});
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
+  const [activePanel, setActivePanel] = useState<CatalogueEntry | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
@@ -381,12 +388,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /** Lock body scroll while a modal / gate is open. */
   useEffect(() => {
-    const locked = Boolean(activeSlug) || searchOpen;
+    const locked = Boolean(activeSlug) || Boolean(activePanel) || searchOpen;
     document.body.style.overflow = locked ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [activeSlug, searchOpen]);
+  }, [activeSlug, activePanel, searchOpen]);
 
   /** Global keyboard shortcut: "/" opens search, Esc closes things. */
   useEffect(() => {
@@ -403,6 +410,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (event.key === "Escape") {
         setSearchOpen(false);
         setActiveSlug(null);
+        setActivePanel(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -429,6 +437,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearEverything,
       activeSlug,
       openTitle: setActiveSlug,
+      activePanel,
+      openPanel: setActivePanel,
       searchOpen,
       setSearchOpen,
       toast,
@@ -452,6 +462,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       resetSettings,
       clearEverything,
       activeSlug,
+      activePanel,
       searchOpen,
       toast,
       toasts,

@@ -179,3 +179,13 @@ export const ListIcon: Icon = (props) => (
     <path d="M3.5 18h.01" />
   </svg>
 );
+
+/** tudo49: hambúrguer do menu mobile (o cabeçalho não tinha botão de menu
+    e os 7 links + logo + ações não cabiam numa linha de celular). */
+export const MenuIcon: Icon = (props) => (
+  <svg {...base(props)}>
+    <path d="M4 7h16" />
+    <path d="M4 12h16" />
+    <path d="M4 17h16" />
+  </svg>
+);

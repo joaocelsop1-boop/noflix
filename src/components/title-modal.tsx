@@ -14,8 +14,13 @@ import {
 } from "@/components/icons";
 import { useStore } from "@/components/store";
 import { PosterTile } from "@/components/row";
+import { panelPlayUrl } from "@/components/panel-home";
 import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
+import { useTmdbMeta } from "@/lib/tmdb-client";
+import type { CatalogueEntry } from "@/lib/catalogue";
+import { artUrl } from "@/lib/img";
+import { cleanTitle } from "@/lib/title-clean";
 import {
   formatRuntime,
   getTitle,
@@ -27,12 +32,15 @@ import { cn } from "@/lib/cn";
 import { appUrl } from "@/lib/paths";
 
 export function TitleModal() {
-  const { activeSlug, openTitle } = useStore();
+  const { activeSlug, openTitle, activePanel, openPanel } = useStore();
   const title = activeSlug ? getTitle(activeSlug) : undefined;
 
   return (
     <AnimatePresence>
       {title && <ModalBody key={title.slug} title={title} onClose={() => openTitle(null)} />}
+      {activePanel && (
+        <PanelModalBody key={activePanel.key} entry={activePanel} onClose={() => openPanel(null)} />
+      )}
     </AnimatePresence>
   );
 }
@@ -116,13 +124,13 @@ function ModalBody({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="focus-brand absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full bg-[#181818]/90 text-white transition hover:bg-black"
+            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#181818]/90 text-white transition hover:bg-black"
           >
             <CloseIcon width={20} height={20} />
           </button>
 
           <div className="absolute inset-x-0 bottom-0 z-10 p-5 md:p-9">
-            <h2 className="max-w-[540px] font-display text-[clamp(2rem,5vw,3.4rem)] leading-[0.95] text-white drop-shadow-lg">
+            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(2rem,5vw,3.4rem)] leading-[0.95] text-white drop-shadow-lg">
               {title.name}
             </h2>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -297,7 +305,9 @@ function ModalBody({
         {/* more like this */}
         <div className="px-5 pb-10 pt-6 md:px-9">
           <h3 className="mb-4 text-[19px] font-semibold text-white">Mais como este</h3>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {/* tudo49: 1 coluna no celular estreito — 2 colunas em 390px
+              espremiam pôster + texto; 3 só a partir de sm. */}
+          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3">
             {similar.slice(0, 6).map((s) => (
               <SimilarCard key={s.slug} slug={s.slug} />
             ))}
@@ -331,6 +341,143 @@ function ModalBody({
             Demo project. Metadata and artwork belong to their respective owners; streaming is
             provided by the third-party CineLite embed.
           </p>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/**
+ * tudo49: detalhe de um título DO PAINEL. O modal do TMDB (ModalBody) não
+ * serve aqui: a entrada do painel não está no catálogo curado, então
+ * getTitle(slug) devolveria undefined e o modal nunca abriria — era o que
+ * o usuário via ao tocar num pôster logado (o clique ia direto para o
+ * play, sem detalhe nenhum). O corpo usa o TMDB só como camada de
+ * exibição (backdrop, sinopse, nota, gêneros — resolvidos pelo título
+ * limpo + ano, igual ao cartão) e o play vai para o /play/0?panel=1 do
+ * painel. Série: o seletor de temporada/episódio fica no player.
+ */
+function PanelModalBody({
+  entry,
+  onClose,
+}: {
+  entry: CatalogueEntry;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind });
+  const displayName = cleanTitle(entry.name).title;
+  const year = entry.year ?? meta?.year;
+  const rating = meta?.rating;
+  const overview = meta?.overview ?? entry.overview;
+  const genres = meta && meta.genres.length > 0 ? meta.genres : [];
+  const bg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const play = () => {
+    onClose();
+    router.push(panelPlayUrl(entry));
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={displayName}
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 34, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 20, scale: 0.97 }}
+        transition={{ type: "spring", stiffness: 260, damping: 28 }}
+        onClick={(e) => e.stopPropagation()}
+        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-none bg-[#181818] shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)] md:rounded-lg"
+      >
+        {/* header */}
+        <div className="relative h-[300px] w-full overflow-hidden md:h-[420px]">
+          {bg ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={bg} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          ) : (
+            <div className="absolute inset-0 bg-gradient-to-br from-[#2a2a2a] via-[#181818] to-black" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#181818]/90 via-transparent to-transparent" />
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#181818]/90 text-white transition hover:bg-black"
+          >
+            <CloseIcon width={20} height={20} />
+          </button>
+
+          <div className="absolute inset-x-0 bottom-0 z-10 p-5 md:p-9">
+            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(2rem,5vw,3.4rem)] leading-[0.95] text-white drop-shadow-lg">
+              {displayName}
+            </h2>
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-white/85">
+              {rating ? (
+                <span className="flex items-center gap-1 font-semibold text-white">
+                  <span className="text-[#ffc107]">★</span>
+                  {rating.toFixed(1)}
+                </span>
+              ) : null}
+              {year ? <span>{year}</span> : null}
+              <span>{entry.kind === "series" ? "Série" : "Filme"}</span>
+              {genres.map((g) => (
+                <span
+                  key={g}
+                  className="rounded-full border border-white/25 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-white/85"
+                >
+                  {g}
+                </span>
+              ))}
+              <span className="rounded bg-white/15 px-1.5 py-[1px] text-[10px] font-semibold uppercase tracking-[0.16em]">
+                HD
+              </span>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={play}
+                className="focus-brand flex items-center gap-2 rounded-[4px] bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-white/85 active:scale-[0.98]"
+              >
+                <PlayIcon width={18} height={18} />
+                Assistir Agora
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* sinopse */}
+        <div className="px-5 pb-8 pt-4 md:px-9">
+          {overview ? (
+            <p className="text-[14px] leading-relaxed text-[#d2d2d2]">{overview}</p>
+          ) : (
+            <p className="text-[14px] leading-relaxed text-white/50">
+              Sem sinopse disponível para este título.
+            </p>
+          )}
+          {entry.kind === "series" && (
+            <p className="mt-3 text-[13px] leading-relaxed text-white/55">
+              Escolha a temporada e o episódio no player.
+            </p>
+          )}
         </div>
       </motion.div>
     </motion.div>

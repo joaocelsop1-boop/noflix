@@ -128,7 +128,10 @@ export default function LoginPage() {
         You&apos;re watching · CinePlus
       </p>
 
-      <div className="mt-8 w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-6 shadow-2xl md:p-8">
+      {/* tudo49: cartão responsivo — w-full + max-w-md com o px-4 do main
+          como respiro lateral, para nunca ser cortado em 390px; padding
+          menor no celular estreito. */}
+      <div className="mt-8 w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-5 shadow-2xl sm:p-6 md:p-8">
         {planFromSite && (
           <div className="mb-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-4 py-3 text-center text-[14px] leading-relaxed text-white/90">
             Plano escolhido: <b>{planFromSite}</b>

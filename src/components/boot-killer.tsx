@@ -18,8 +18,17 @@ import { useEffect } from "react";
 export function BootKiller() {
   useEffect(() => {
     const t = window.setTimeout(() => {
-      const el = document.getElementById("nf-boot");
-      if (el?.parentNode) el.parentNode.removeChild(el);
+      /* tudo49: el.remove() em vez de parentNode.removeChild — o removeChild
+         lançava "Failed to execute 'removeChild' on 'Node'" quando o script
+         inline do BootIntro (ou a hidratação) já tinha tirado o #nf-boot
+         do DOM, e o erro estourava na tela de login. remove() num nó
+         destacado é no-op e nunca lança; a consulta é feita na hora, sem
+         guardar referência velha. */
+      try {
+        document.getElementById("nf-boot")?.remove();
+      } catch {
+        /* ignore — a remoção é best-effort, o CSS some com o splash sozinho */
+      }
       document.documentElement.classList.add("nf-ready");
     }, 2100);
     return () => window.clearTimeout(t);

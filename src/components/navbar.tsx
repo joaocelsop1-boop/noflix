@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { BellIcon, ChevronDownIcon, DownloadIcon, SearchIcon } from "@/components/icons";
+import { BellIcon, ChevronDownIcon, CloseIcon, DownloadIcon, MenuIcon, SearchIcon } from "@/components/icons";
 import { useStore } from "@/components/store";
 import { usePanelMe } from "@/lib/use-panel-me";
 import { formatDateBR, panelLogout } from "@/lib/panel";
@@ -26,15 +26,6 @@ const links = [
   { href: appUrl("/my-list"), label: "Minha Lista" },
 ];
 
-const mobileLinks = [
-  { href: appUrl("/"), label: "Início" },
-  { href: appUrl("/tv-shows"), label: "Séries" },
-  { href: appUrl("/movies"), label: "Filmes" },
-  { href: appUrl("/anime"), label: "Anime" },
-  { href: appUrl("/browse"), label: "Navegar" },
-  { href: appUrl("/my-list"), label: "Minha Lista" },
-];
-
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -43,7 +34,7 @@ export function Navbar() {
   const panelUser = me?.loggedIn ? me.user : null;
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
   const [scrolled, setScrolled] = useState(false);
-  const [menu, setMenu] = useState<null | "profile" | "bell">(null);
+  const [menu, setMenu] = useState<null | "profile" | "bell" | "mobile">(null);
   /** novidades do painel (sino): os 3 primeiros filmes do servidor */
   const [notifications, setNotifications] = useState<CatalogueEntry[]>([]);
   const [notifLoaded, setNotifLoaded] = useState(false);
@@ -106,7 +97,22 @@ export function Navbar() {
           : "bg-gradient-to-b from-black/85 via-black/45 to-transparent",
       )}
     >
-      <nav className="mx-auto flex h-[68px] w-full items-center gap-4 px-4 md:gap-7 md:px-12">
+      <nav className="mx-auto flex h-[68px] w-full items-center gap-3 px-4 md:gap-7 md:px-12">
+        {/* tudo49: hambúrguer — o cabeçalho tinha 7 links + logo + busca +
+            sino + avatar numa só linha e não cabia em 390px (a fileira
+            rolável de links espremia tudo e parecia "misturado"). Abaixo
+            de lg ficam só hambúrguer, logo, busca, sino e avatar; os 7
+            links vivem no menu do hambúrguer. */}
+        <button
+          type="button"
+          onClick={() => setMenu((m) => (m === "mobile" ? null : "mobile"))}
+          aria-label="Menu"
+          aria-expanded={menu === "mobile"}
+          className="focus-brand grid h-9 w-9 shrink-0 place-items-center rounded-full text-white transition hover:bg-white/10 lg:hidden"
+        >
+          {menu === "mobile" ? <CloseIcon width={20} height={20} /> : <MenuIcon width={20} height={20} />}
+        </button>
+
         <Wordmark className="text-[22px] md:text-[26px]" />
 
         <ul className="hidden items-center gap-5 text-[13.5px] xl:gap-6 lg:flex">
@@ -128,44 +134,19 @@ export function Navbar() {
           })}
         </ul>
 
-        {/* mobile: compact links — one <li> per link so they can never collide */}
-        <ul className="no-scrollbar -mx-1 flex flex-1 items-center gap-5 overflow-x-auto px-1 text-[13px] lg:hidden">
-          {mobileLinks.map((link) => {
-            // "Início" (href /app) só é ativo na home: pathname é "/" no
-            // 1º carregamento (Traefik tira o /app) e "/app" após navegar.
-            // startsWith("/app") marcaria Início em TODAS as páginas.
-            const active =
-              link.href === appUrl("/")
-                ? pathname === "/" || pathname === appUrl("/")
-                : pathname.startsWith(link.href);
-            return (
-              <li key={link.href} className="shrink-0">
-                <Link
-                  href={link.href}
-                  className={cn(
-                    "whitespace-nowrap transition-colors",
-                    active ? "font-semibold text-white" : "text-white/80 hover:text-white",
-                  )}
-                >
-                  {link.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-
         <div className="ml-auto flex items-center gap-3 md:gap-5">
           {/* tudo19: botão "Baixar aplicativo" VISÍVEL na barra superior
              (antes só existia no menu da conta e no rodapé — escondido,
              e ninguém adivinhava que estava ali). Fica em todas as
-             páginas, em computador, tablet e celular: texto completo
-             em telas ≥640px e "Baixar app" no celular. Aponta para o
-             mesmo APK (download direto). Os links do menu da conta e
-             do rodapé continuam. */}
+             páginas, em computador e tablet: texto completo em telas
+             ≥640px e "Baixar app" no tablet. No celular ele some da barra
+             (não cabia junto com logo + busca + sino + avatar) e vive no
+             menu do hambúrguer. Os links do menu da conta e do rodapé
+             continuam. */}
           <a
             href={appUrl("/cineplus.apk")}
             download
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3 py-2 text-[12px] font-bold whitespace-nowrap text-black transition hover:bg-white/85"
+            className="hidden shrink-0 items-center gap-1.5 rounded-full bg-white px-3 py-2 text-[12px] font-bold whitespace-nowrap text-black transition hover:bg-white/85 md:flex"
           >
             <DownloadIcon width={15} height={15} />
             <span className="hidden sm:inline">Baixar aplicativo</span>
@@ -425,6 +406,64 @@ export function Navbar() {
           </div>
         </div>
       </nav>
+
+      {/* tudo49: menu do hambúrguer (só abaixo de lg) — os 7 links + baixar
+          app + suporte. Fecha ao navegar (o useEffect de pathname zera o
+          menu) e ao tocar num item. */}
+      <AnimatePresence>
+        {menu === "mobile" && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="border-t border-white/10 bg-[#0f1220]/98 px-4 pb-4 pt-2 shadow-2xl backdrop-blur-xl lg:hidden"
+          >
+            {links.map((link) => {
+              // "Início" (href /app) só é ativo na home: pathname é "/" no
+              // 1º carregamento (Traefik tira o /app) e "/app" após navegar.
+              // startsWith("/app") marcaria Início em TODAS as páginas.
+              const active =
+                link.href === appUrl("/")
+                  ? pathname === "/" || pathname === appUrl("/")
+                  : pathname.startsWith(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMenu(null)}
+                  className={cn(
+                    "block rounded-md px-2 py-2.5 text-[15px] transition hover:bg-white/5",
+                    active ? "font-semibold text-white" : "text-white/85",
+                  )}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+            <a
+              href={appUrl("/cineplus.apk")}
+              download
+              onClick={() => setMenu(null)}
+              className="mt-1 flex items-center gap-2 rounded-md bg-white px-3 py-2.5 text-[14px] font-bold text-black transition hover:bg-white/85"
+            >
+              <DownloadIcon width={16} height={16} />
+              Baixar aplicativo
+            </a>
+            {support && (
+              <a
+                href={support}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMenu(null)}
+                className="mt-1 block rounded-md px-2 py-2.5 text-[15px] text-white/85 transition hover:bg-white/5"
+              >
+                Suporte
+              </a>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </header>
   );
 }
