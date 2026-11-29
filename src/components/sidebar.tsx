@@ -13,9 +13,12 @@ import { cn } from "@/lib/cn";
 import { appUrl } from "@/lib/paths";
 
 /**
- * tudoMineTV: barra lateral estilo MineTV — 245px à esquerda, menu em
- * ~15px, conteúdo à direita. Fonte única dos links do menu (o Navbar
- * importa daqui — um só lugar para os 7 links).
+ * tudoMineTV: barra lateral estilo MineTV — cartão flutuante arredondado
+ * com margens (216px, 20px de cada lado — tudoMineTV2: antes era um
+ * painel de altura total encostado nas bordas, 245px; o MineTV usa o
+ * cartão flutuante ~216px, x≈20–236), menu em ~15px, conteúdo à direita
+ * (o deslocamento de 236px vive no globals.css). Fonte única dos links
+ * do menu (o Navbar importa daqui — um só lugar para os 7 links).
  *
  * Visibilidade: `hidden lg:flex` (só desktop) + `html.tv-mode
  * .nf-sidebar { display: none }` no globals.css — no modo TV a lateral
@@ -42,7 +45,7 @@ export function Sidebar() {
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
 
   return (
-    <aside className="nf-sidebar fixed bottom-0 left-0 top-0 z-40 hidden w-[245px] flex-col border-r border-white/10 bg-[#0f1220] lg:flex">
+    <aside className="nf-sidebar fixed bottom-5 left-5 top-5 z-40 hidden w-[216px] flex-col rounded-2xl border border-white/10 bg-[#0f1220] shadow-[0_16px_40px_rgba(0,0,0,0.55)] lg:flex">
       <div className="flex h-[68px] shrink-0 items-center px-5">
         <Wordmark className="text-[24px]" />
       </div>

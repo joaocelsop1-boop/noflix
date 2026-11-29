@@ -232,7 +232,10 @@ export function ShelfStrip({
         {children}
       </div>
 
-      {/* page dots — the swipe affordance on touch screens */}
+      {/* page dots — the swipe affordance on touch screens
+          tudoMineTV2: o ponto visual continua pequeno (4px de altura),
+          mas o botão tem 44×44px de área de toque — antes o botão ERA o
+          ponto (~8–10px) e era impossível de acertar com o dedo. */}
       {pages.count > 1 && (
         <div className="mt-1 flex items-center justify-center gap-1.5 md:hidden">
           {Array.from({ length: pages.count }).map((_, index) => (
@@ -241,11 +244,15 @@ export function ShelfStrip({
               type="button"
               aria-label={`Go to page ${index + 1}`}
               onClick={() => jumpTo(index)}
-              className={cn(
-                "h-1 rounded-full transition-all duration-300",
-                index === pages.index ? "w-5 bg-white" : "w-1.5 bg-white/30",
-              )}
-            />
+              className="flex h-11 min-w-11 items-center justify-center"
+            >
+              <span
+                className={cn(
+                  "block h-1 rounded-full transition-all duration-300",
+                  index === pages.index ? "w-5 bg-white" : "w-1.5 bg-white/30",
+                )}
+              />
+            </button>
           ))}
         </div>
       )}

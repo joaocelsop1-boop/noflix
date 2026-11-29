@@ -80,10 +80,14 @@ export function Footer() {
   /* tudo26: rodapé refeito — o texto frio "CinePlus — filmes, séries e
      anime, tudo em um só lugar. CinePlus" saiu. Agora: marca grande, frase
      acolhedora, botões de ação em destaque (baixar o app e suporte) e os
-     links de sempre. O suporte também aparece aqui, grande e visível. */
+     links de sempre. O suporte também aparece aqui, grande e visível.
+     tudoMineTV2: pb-28 (112px) em vez de pb-16 — área segura inferior
+     para o botão flutuante de suporte (48–56px a 16–20px da borda): no
+     fim da rolagem, o último conteúdo do rodapé fica acima da zona do
+     botão, sem ser coberto por ele. */
   const supportIsWhatsApp = Boolean(support?.includes("wa.me"));
   return (
-    <footer className="mt-10 border-t border-white/5 bg-[#0a0d18] px-4 pb-16 pt-10 text-[13px] text-[#808080] md:px-12">
+    <footer className="mt-10 border-t border-white/5 bg-[#0a0d18] px-4 pb-28 pt-10 text-[13px] text-[#808080] md:px-12">
       <div className="mx-auto max-w-[1100px]">
         <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
           <div>

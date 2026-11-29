@@ -115,7 +115,7 @@ export function Navbar() {
 
   return (
     <>
-      {/* tudoMineTV: barra lateral 245px (estilo MineTV) — vive aqui para
+      {/* tudoMineTV: barra lateral (estilo MineTV) — vive aqui para
           aparecer em todas as páginas com Navbar. */}
       <Sidebar />
       <header
@@ -124,7 +124,7 @@ export function Navbar() {
          há menu aberto antes de navegar/voltar); ausente = nenhum aberto. */
       data-tv-menu-open={menu ?? undefined}
       className={cn(
-        "nf-navbar fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,box-shadow,left] duration-500 lg:left-[245px]",
+        "nf-navbar fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,box-shadow,left] duration-500 lg:left-[236px]",
         scrolled
           ? "bg-[#0f1220]/95 shadow-[0_8px_30px_rgba(0,0,0,0.55)] backdrop-blur-md"
           : "bg-gradient-to-b from-black/85 via-black/45 to-transparent",
@@ -153,7 +153,14 @@ export function Navbar() {
           <Wordmark className="text-[24px] md:text-[28px]" />
         </span>
 
-        <ul data-tv-nav className="hidden items-center gap-5 text-[14px] xl:gap-6 xl:flex">
+        {/* tudoMineTV2: os 7 links NÃO vivem mais aqui no desktop — a
+            barra lateral (Sidebar) já os tem, e as duas navegações juntas
+            eram redundantes. O <ul> fica escondido fora do modo TV; no
+            modo TV (lateral some) o CSS do globals.css o mostra em telas
+            ≥1280px, e abaixo disso o hambúrguer cobre a navegação. O
+            data-tv-nav continua aqui: o motor de setas lê os links
+            deste <ul> quando ele está visível (modo TV). */}
+        <ul data-tv-nav className="hidden items-center gap-5 text-[14px] xl:gap-6">
           {NAV_LINKS.map((link) => {
             const active =
               link.href === appUrl("/")

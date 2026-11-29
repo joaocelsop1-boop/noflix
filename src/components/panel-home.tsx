@@ -60,28 +60,77 @@ function HeroThumb({
   useEffect(() => setBroken(false), [src]);
   if (!src || broken) return null;
   return (
+    /* tudoMineTV2: alvo de toque ≥44px no celular — a bolinha visual
+       continua com 36px (h-9), mas o botão tem 44px (h-11) com a imagem
+       centralizada: o toque acerta sem a bolinha crescer. No desktop o
+       botão e a imagem têm 52px, como antes. */
     <button
       type="button"
       onClick={onSelect}
       aria-label={`Mostrar ${cleanTitle(entry.name).title}`}
       aria-current={active}
-      className={cn(
-        "h-9 w-9 shrink-0 overflow-hidden rounded-full transition md:h-[52px] md:w-[52px]",
-        active
-          ? "ring-2 ring-white ring-offset-2 ring-offset-black/60"
-          : "opacity-70 ring-1 ring-white/30 hover:opacity-100 hover:ring-white/60",
-      )}
+      className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition md:h-[52px] md:w-[52px]"
     >
+      <span
+        className={cn(
+          "block h-9 w-9 overflow-hidden rounded-full md:h-[52px] md:w-[52px]",
+          active
+            ? "ring-2 ring-white ring-offset-2 ring-offset-black/60"
+            : "opacity-70 ring-1 ring-white/30 hover:opacity-100 hover:ring-white/60",
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={src}
+          alt=""
+          loading="eager"
+          fetchPriority="high"
+          onError={() => setBroken(true)}
+          className="h-full w-full object-cover"
+        />
+      </span>
+    </button>
+  );
+}
+
+/**
+ * tudoMineTV2: encolhe o título do herói conforme o tamanho do nome —
+ * título longo em 56px estourava as 2 linhas e perdia palavra
+ * ("Academia Sobrenatural: Nascimento da Marca do Dragão"). Até 30
+ * caracteres vai no tamanho cheio; 31–50 um degrau abaixo; acima de 50
+ * o menor. Junto com o teto de 3 linhas (.hero-title-lines), o título
+ * completo fica visível em qualquer caso.
+ */
+function heroTitleSizeClass(name: string): string {
+  if (name.length > 50) return "text-[clamp(1.35rem,2vw,2.25rem)]";
+  if (name.length > 30) return "text-[clamp(1.5rem,2.4vw,2.75rem)]";
+  return "text-[clamp(1.75rem,2.9vw,3.5rem)]";
+}
+
+/**
+ * tudoMineTV2: pôster vertical do destaque à direita do título do herói,
+ * igual ao MineTV (~237×355px, só em telas ≥1280px). É um filho direto
+ * da <section> do herói (fora do bloco de texto, que tem teto e
+ * overflow-hidden) — a base alinha com a base do texto (bottom 21%) e
+ * o topo passa raspando o cabeçalho a 540px de herói, sem cobri-lo.
+ * Sem capa, some (nunca mostra um quadro vazio).
+ */
+function HeroPoster({ poster }: { poster?: string | null }) {
+  const [broken, setBroken] = useState(false);
+  const src = poster ? artUrl(poster) : undefined;
+  useEffect(() => setBroken(false), [src]);
+  if (!src || broken) return null;
+  return (
+    <div className="absolute bottom-[21%] right-12 z-10 hidden w-[237px] shrink-0 xl:block">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={src}
         alt=""
-        loading="eager"
-        fetchPriority="high"
+        loading="lazy"
         onError={() => setBroken(true)}
-        className="h-full w-full object-cover"
+        className="aspect-[2/3] w-full rounded-lg object-cover shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)] ring-1 ring-white/20"
       />
-    </button>
+    </div>
   );
 }
 
@@ -671,7 +720,10 @@ export function PanelPosterCard({
       </button>
       {showCaption && (
         <div className="mt-2 min-w-0 px-0.5">
-          <p className="truncate text-[15px] font-bold leading-tight text-white/90">
+          {/* tudoMineTV2: título em até 2 linhas no celular (antes era 1
+              linha com "…" — "Academia Sobrenatural: Nasc…" perdia
+              palavra); no desktop continua 1 linha com "…". */}
+          <p className="line-clamp-2 text-[15px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">
             {displayName}
           </p>
           <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
@@ -826,7 +878,8 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
   const year = entry.year ?? meta?.year;
   return (
     <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,240px)] min-w-0 px-0.5 md:ml-[86px]">
-      <p className="truncate text-[15px] font-bold leading-tight text-white/90">
+      {/* tudoMineTV2: 2 linhas no celular, 1 linha no desktop — ver PanelPosterCard. */}
+      <p className="line-clamp-2 text-[15px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">
         {displayName}
       </p>
       <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
@@ -1058,7 +1111,8 @@ function PanelContinueCard({
         )}
       </button>
       <div className="mt-2 min-w-0 px-0.5">
-        <p className="truncate text-[14px] font-bold leading-tight text-white/90">{displayName}</p>
+        {/* tudoMineTV2: 2 linhas no celular, 1 linha no desktop — ver PanelPosterCard. */}
+        <p className="line-clamp-2 text-[14px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">{displayName}</p>
         {progressLabel ? (
           <p className="mt-0.5 truncate text-[12px] text-white/50">{progressLabel}</p>
         ) : null}
@@ -1473,6 +1527,8 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             arte continua visível por baixo do texto. */}
         <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
         <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
+        {/* tudoMineTV2: pôster vertical do título focado, igual ao MineTV. */}
+        <HeroPoster poster={focusedMeta?.poster ?? focusedEntry?.poster} />
         <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
           <div key={`focused-copy-${focusedTitle.key ?? focusedTitle.title}`} className="max-w-[640px]">
             <div className="mb-2 md:mb-3">
@@ -1480,7 +1536,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
                 {focusedTitle.kind === "series" ? "Série" : "Filme"}
               </span>
             </div>
-            <h1 className="font-display hero-title-2lines text-[clamp(1.75rem,2.9vw,3.5rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+            <h1 className={cn("font-display hero-title-lines leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]", heroTitleSizeClass(focusedTitle.title))}>
               {focusedTitle.title}
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
@@ -1546,6 +1602,9 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
       <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
+      {/* tudoMineTV2: pôster vertical do destaque, igual ao MineTV. */}
+      <HeroPoster poster={activeMeta?.poster ?? active.poster} />
+
       {/* tudo49: mesmo teto do herói do visitante (billboard.tsx) — o bloco
           de texto é ancorado embaixo e, com título em 3 linhas, subia até
           o cabeçalho fixo e se misturava com logo/links. Título com no
@@ -1558,7 +1617,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               {active.kind === "series" ? "Série" : "Filme"}
             </span>
           </div>
-          <h1 className="font-display hero-title-2lines text-[clamp(1.75rem,2.9vw,3.5rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+          <h1 className={cn("font-display hero-title-lines leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]", heroTitleSizeClass(displayName))}>
             {displayName}
           </h1>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
@@ -1587,12 +1646,15 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               <p
                 className={cn(
                   "text-[15px] leading-[24px] text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:text-[16px] md:leading-[26px]",
-                  !heroOverviewExpanded && "line-clamp-2",
+                  /* tudoMineTV2: 3 linhas em vez de 2 — a sinopse era
+                     truncada com "…" sem mostrar a frase inteira; o
+                     "Ler mais" continua para sinopses longas. */
+                  !heroOverviewExpanded && "line-clamp-3",
                 )}
               >
                 {displayOverview}
               </p>
-              {displayOverview.length > 180 && (
+              {displayOverview.length > 240 && (
                 <button
                   type="button"
                   onClick={() => setHeroOverviewExpanded((v) => !v)}

@@ -472,7 +472,7 @@ export default function LoginPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Seu nome"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
               />
             </label>
           )}
@@ -488,7 +488,7 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="voce@email.com"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
             />
           </label>
 
@@ -504,7 +504,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
             />
           </label>
 
@@ -519,7 +519,7 @@ export default function LoginPage() {
                 value={whatsapp}
                 onChange={(e) => setWhatsapp(e.target.value)}
                 placeholder="(00) 00000-0000"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
               />
             </label>
           )}
@@ -537,7 +537,7 @@ export default function LoginPage() {
             type="submit"
             disabled={busy}
             data-tv-primary
-            className="w-full rounded-lg btn-neon py-3 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60"
+            className="w-full rounded-lg btn-neon py-2.5 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60"
           >
             {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir →" : "Criar conta e assistir →"}
           </button>

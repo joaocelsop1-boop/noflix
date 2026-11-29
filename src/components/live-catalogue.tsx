@@ -264,9 +264,14 @@ export function LiveCatalogue({
             )}
           </div>
 
-          {/* categorias do painel — o que o servidor manda, na ordem dele */}
+          {/* categorias do painel — o que o servidor manda, na ordem dele
+              tudoMineTV2: a fileira rola na horizontal no celular
+              (overflow-x-auto, já existia) e agora com snap — a rolagem
+              sempre para com uma pílula inteira no começo, e o px-4
+              garante que a última pílula entra inteira na tela; nenhuma
+              pílula fica cortada na borda sem poder ser alcançada. */}
           {categories.length > 0 && (
-            <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
+            <div className="no-scrollbar -mx-4 mt-3 flex snap-x snap-proximity gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
               <Chip active={!categoryId} onClick={() => setCategoryId(undefined)}>
                 Tudo
               </Chip>
@@ -330,7 +335,10 @@ export function LiveCatalogue({
                   )}
                 </span>
                 <span className="block px-1.5 pb-1.5 pt-1.5">
-                  <span className="block truncate text-[11px] font-medium leading-tight text-white/90">
+                  {/* tudoMineTV2: 2 linhas no celular (o título era 1 linha
+                      com "…" e cortava ~20 caracteres); no desktop
+                      continua 1 linha. */}
+                  <span className="block text-[11px] font-medium leading-tight text-white/90 line-clamp-2 md:line-clamp-none md:truncate">
                     {item.name}
                   </span>
                   <CatalogueCardMeta item={item} />
@@ -478,7 +486,7 @@ function Chip({
       type="button"
       onClick={onClick}
       className={cn(
-        "shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-[12px] transition",
+        "shrink-0 snap-start whitespace-nowrap rounded-full border px-3 py-1 text-[12px] transition",
         active
           ? "border-white bg-white text-black"
           : "border-white/20 text-white/70 hover:border-white/50 hover:text-white",

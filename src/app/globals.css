@@ -22,6 +22,10 @@ html {
   scroll-behavior: smooth;
   background-color: #0d1526;
   color-scheme: dark;
+  /* tudoMineTV2: área segura inferior para o scroll-into-view (motor de
+     TV e âncoras) — o conteúdo pode subir até 112px acima da borda
+     inferior, para nunca parar atrás do botão flutuante de suporte. */
+  scroll-padding-bottom: 112px;
   /* tudo53 (GAP 3): reserva a calha da barra de rolagem SEMPRE — ao abrir
      o modal a store trava o scroll do body (overflow:hidden) e a barra
      some: sem a calha reservada a página inteira saltava ~10px para a
@@ -481,12 +485,24 @@ html.tv-mode .nf-boot-tv-shine {
   to { transform: skewX(-18deg) translateX(320%); }
 }
 
-/* ---- Navegação do topo sempre visível ---- */
-html.tv-mode header nav { height: 88px; }
-html.tv-mode header [aria-label="Menu"] { display: none !important; }
-html.tv-mode header [data-tv-nav] {
-  display: flex !important;
-  gap: 2rem;
+/* ---- Navegação do topo sempre visível ----
+   tudoMineTV2: estas regras SÓ valem em telas largas (≥1280px) — antes
+   valiam em qualquer largura e, com o Modo TV ligado no celular (a
+   preferência fica gravada no localStorage do navegador e vale em
+   todas as visitas), a nav de desktop era FORÇADA visível (flex
+   !important) e o hambúrguer escondido: logo + 7 links numa só linha
+   estouravam a tela e Busca/Sino/Conta caíam fora dela. Abaixo de xl o
+   hambúrguer aparece e os links vivem nele, com ou sem modo TV. */
+@media (min-width: 1280px) {
+  html.tv-mode header nav { height: 88px; }
+  html.tv-mode header [aria-label="Menu"] { display: none !important; }
+  html.tv-mode header [data-tv-nav] {
+    display: flex !important;
+    gap: 2rem;
+  }
+}
+@media (max-width: 1279.98px) {
+  html.tv-mode header [data-tv-nav] { display: none !important; }
 }
 html.tv-mode .tv-nav-link {
   font-size: 0.9rem;
@@ -536,6 +552,12 @@ html.tv-mode .tv-login-card [data-tv-primary] {
    só vira flex com html.tv-mode — gating por CSS, vale antes da
    hidratação). Sem número no admin o bloco nem é renderizado. */
 .tv-support-qr { display: none; }
+/* tudoMineTV2: o QR de TV SÓ aparece em telas ≥768px — antes valia em
+   qualquer largura e, com o Modo TV ligado no celular, o cartão fixo
+   (até 400px de largura) cobria o campo de senha e a linha dos termos
+   do login. Abaixo de md o QR vive em fluxo, abaixo do cartão (ver
+   login/page.tsx) — ele fica. */
+@media (min-width: 768px) {
 html.tv-mode .tv-support-qr {
   /* tudoTV3: era `position: absolute; bottom: 2rem` — ancorado no fim
      do <main> do login, que na TV é MAIS ALTO que a janela (cartão
@@ -558,6 +580,7 @@ html.tv-mode .tv-support-qr {
   background: rgba(15, 18, 32, 0.92);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(8px);
+}
 }
 html.tv-mode .tv-support-qr-tile {
   flex-shrink: 0;
@@ -620,16 +643,25 @@ html.tv-mode [data-tv-player-overlay] { font-size: 1.15rem; }
  * tudoMineTV — "igual ao MineTV"
  * ------------------------------------------------------------------ */
 
-/* Título do herói em até 2 linhas SEM "…" (line-clamp corta com
-   reticências; aqui a 3ª linha só é escondida). O h1 já tem
-   leading 0.92, então 2 linhas = 1.84em. */
-.hero-title-2lines {
+/* Título do herói em até 3 linhas SEM "…" (line-clamp corta com
+   reticências; aqui a 4ª linha só é escondida). O h1 já tem
+   leading 0.92, então 3 linhas = 2.76em. tudoMineTV2: o limite de 2
+   linhas perdia palavra ("Academia Sobrenatural: Nascimento da Marca
+   do" sem "Dragão") — o título completo tem que estar visível; o
+   encolhimento por tamanho do título vive nos componentes do herói
+   (títulos longos usam fonte menor), e as 3 linhas são a rede de
+   segurança para títulos muito longos. */
+.hero-title-lines {
   display: block;
   overflow: hidden;
-  max-height: 1.84em;
+  max-height: 2.76em;
 }
 
-/* ---- Barra lateral estilo MineTV (245px) ----
+/* ---- Barra lateral estilo MineTV (216px + margens de 20px) ----
+   tudoMineTV2: antes era um painel de altura total encostado nas
+   bordas (245px); o MineTV usa um cartão flutuante arredondado com
+   margens (~216px, x≈20–236). A lateral agora flutua (20px de cada
+   lado, cantos arredondados, sombra) e o conteúdo desloca 236px.
    Só no desktop fora do modo TV. Em TV a lateral some (o motor de
    setas só conhece o menu superior — a navegação de TV continua
    byte a byte como antes) e o conteúdo volta à largura total.
@@ -639,7 +671,7 @@ html.tv-mode [data-tv-player-overlay] { font-size: 1.15rem; }
 html.tv-mode .nf-sidebar { display: none !important; }
 html.tv-mode .nf-navbar { left: 0 !important; }
 @media (min-width: 1024px) {
-  html:not(.tv-mode) body:has(.nf-sidebar) { padding-left: 245px; }
+  html:not(.tv-mode) body:has(.nf-sidebar) { padding-left: 236px; }
   html:not(.tv-mode) .nf-navbar-brand { display: none; }
 }
 
@@ -687,3 +719,23 @@ html.tv-mode .nf-navbar { left: 0 !important; }
   }
 }
 html.tv-mode .support-qr { display: none !important; }
+
+/* ------------------------------------------------------------------ *
+ * tudoMineTV2 — celular
+ * ------------------------------------------------------------------ */
+
+/* Largura do cartão no celular: 2 cartões inteiros + um "peek" claro do
+   próximo (~48px) em qualquer largura de tela — nunca uma pontinha de
+   5–10px com o título cortado. A conta: a fileira tem px-4 (16px de cada
+   lado) e gap de 16px entre cartões, então 2 cartões + 1 vão + 48px de
+   peek = 100vw − 96px. O teto de 240px é o cartão do desktop; o piso de
+   120px é o mínimo legível. Vem DEPOIS das regras de densidade e do
+   `html.tv-mode` no arquivo, para vencer as duas no celular (o modo TV
+   ligado no celular também usa esta largura — a preferência fica gravada
+   no navegador e vale em todas as visitas). */
+@media (max-width: 767px) {
+  :root,
+  html.tv-mode {
+    --nf-card-w: clamp(120px, calc((100vw - 96px) / 2), 240px);
+  }
+}
