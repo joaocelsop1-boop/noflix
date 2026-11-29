@@ -434,7 +434,7 @@ export default function PlanosPage() {
                 Seu plano {orderPlan?.name ?? ""} já está ativo. Bom filme!
               </p>
               <Link
-                href={appUrl("/browse")}
+                href={appUrl("/")}
                 className="mt-5 inline-block rounded-md btn-neon px-6 py-3 text-sm font-bold transition"
               >
                 Assistir agora
