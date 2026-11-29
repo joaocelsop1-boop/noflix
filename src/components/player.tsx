@@ -777,10 +777,34 @@ export function Player({
        antes, e o "Buscando o stream…" continua aparecendo enquanto o
        prefetch ainda não completou. Consumo de uso único: "Tentar
        novamente" (tudo51 K1) sempre re-resolve de verdade. */
+    /* tudoTV5 (item 11): prazo do resolve — o fetch de /api/stream não
+       tinha timeout: se o servidor aceitar e nunca responder, o overlay
+       fica em "Buscando o stream…" para sempre (o catch só pega erro de
+       rede, nunca espera infinita). 60s sem resposta vira erro terminal
+       ("none" → tela de retry), igual a qualquer outra falha de resolve.
+       AbortController + setTimeout em vez de AbortSignal.timeout (falta
+       em WebView antiga — e um throw ali mataria o resolve de uma vez). */
+    const fetchWithTimeout = async (url: string, ms: number): Promise<Response> => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
     const usePrefetch = async (params: URLSearchParams) => {
       const pending = consumeStreamPrefetch(params);
       if (!pending) return null;
-      const hit = await pending.catch(() => null);
+      /* tudoTV5 (item 11): o prefetch também não tem timeout no módulo
+         dele — sem esta corrida, um prefetch pendurado segurava o await
+         abaixo para sempre. 30s sem resolver e o fetch normal assume. */
+      const hit = await Promise.race([
+        pending.catch(() => null),
+        new Promise<null>((resolve) => {
+          window.setTimeout(() => resolve(null), 30_000);
+        }),
+      ]);
       if (!hit || hit.status !== 200 || !hit.body) return null;
       return hit.body;
     };
@@ -874,7 +898,7 @@ export function Player({
           return;
         }
         try {
-          const res = await fetch(apiUrl(`/api/stream?${params.toString()}`));
+          const res = await fetchWithTimeout(apiUrl(`/api/stream?${params.toString()}`), 60_000);
           if (res.status === 403) {
             await applyStream403(res);
             return;
@@ -936,7 +960,7 @@ export function Player({
         return;
       }
       try {
-        const res = await fetch(apiUrl(`/api/stream?${params.toString()}`));
+        const res = await fetchWithTimeout(apiUrl(`/api/stream?${params.toString()}`), 60_000);
         /* tudo51 (B1): o ramo TMDB de /api/stream agora exige plano — 403
            vira gate (ou sessão encerrada), igual ao ramo do painel. */
         if (res.status === 403) {

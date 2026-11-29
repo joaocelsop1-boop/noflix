@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
-import { fetchPanelMe } from "@/lib/panel";
+import { fetchPanelInfo, fetchPanelMe } from "@/lib/panel";
 import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import { cleanTitle, titleKey } from "@/lib/title-clean";
 import { useInViewOnce, useTmdbMeta, useTmdbMetas } from "@/lib/tmdb-client";
@@ -531,6 +531,11 @@ export function PanelPosterCard({
   }, [hovered, closePreviewNow, tvMode, openPreview]);
 
   const scheduleOpen = (event: React.PointerEvent) => {
+    /* tudoTV5 (item 2): no modo TV a prévia NÃO abre — ela cobria o
+       cartão focado (só restavam finas linhas vermelhas nas bordas) e o
+       herói já mostra as infos do título focado (padrão Netflix TV). O
+       hover de mouse também não abre no modo TV; fora dele, nada muda. */
+    if (tvMode) return;
     if (event.pointerType !== "mouse" || !settings.hoverPreviews) return;
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
     if (showTimer.current) window.clearTimeout(showTimer.current);
@@ -547,16 +552,15 @@ export function PanelPosterCard({
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
   };
 
-  /* tudoTV (prévia no foco): no modo TV não há mouse — a prévia abre no
-     FOCUS do cartão (a MESMA openPreview do hover, sem duplicar lógica e
-     sem o atraso de 420 ms: a seta já é a intenção). Fora do modo TV
-     estes handlers não fazem nada. Ao trocar de cartão, o blur do antigo
-     fecha a dele e o focus do novo abre a dele (crossfade de ~0,22 s).
-     O blur NÃO fecha quando o foco entra na própria prévia (botões Play/
-     detalhe): sem isso a prévia sumiria ao tentar usá-la. */
+  /* tudoTV (prévia no foco): SUPRIMIDA no modo TV (tudoTV5, item 2) —
+     a prévia cobria o cartão focado e o foco sumia (só finas linhas
+     vermelhas nas bordas); o herói já mostra título/sinopse/nota/
+     duração do título focado, que é o padrão Netflix TV. Fora do modo
+     TV estes handlers não fazem nada. O blur continua fechando a prévia
+     caso ela tenha aberto por outro caminho (ex.: mouse antes de o modo
+     TV ativar). */
   const onCardFocus = () => {
     if (!tvMode) return;
-    openPreview();
   };
   const onCardBlur = (e: React.FocusEvent<HTMLButtonElement>) => {
     if (!tvMode) return;
@@ -706,8 +710,10 @@ export function PanelPosterCard({
                 onPointerLeave={scheduleClose}
                 /* tudoTV: marca a prévia para o onCardBlur não fechar
                    quando o foco entra nela, e fecha quando o foco sai
-                   dela para outro lugar (onPreviewBlur). */
+                   dela para outro lugar (onPreviewBlur). data-tv-no-focus
+                   (tudoTV5): o motor de foco nunca entra na prévia. */
                 data-tv-preview
+                data-tv-no-focus
                 onBlur={onPreviewBlur}
                 style={{ left: preview.left, top: preview.top, width: preview.width }}
                 className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
@@ -853,7 +859,7 @@ function PanelRow({
 }) {
   if (entries.length === 0) return null;
   return (
-    <section className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row={id} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
           {title}
@@ -865,6 +871,7 @@ function PanelRow({
         )}
         <Link
           href={href}
+          data-tv-explore
           className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
@@ -900,7 +907,7 @@ function PanelTop10Row({
 }) {
   if (entries.length === 0) return null;
   return (
-    <section className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
           {title}
@@ -910,6 +917,7 @@ function PanelTop10Row({
         </span>
         <Link
           href={href}
+          data-tv-explore
           className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
@@ -984,7 +992,7 @@ function PanelContinueRow() {
   }, [progress]);
   if (items.length === 0) return null;
   return (
-    <section className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row="Continuar assistindo" className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
           Continuar assistindo
@@ -1035,6 +1043,43 @@ function formatDurationMinutes(min?: number): string | undefined {
   return `${min} min`;
 }
 
+/**
+ * tudoTV5 (item 4 — complemento): duração do painel em minutos, com a
+ * MESMA normalização do detalhe/play (src/app/play/[tmdbId]/page.tsx
+ * ~121–128): o get_vod_info devolve a duração em `info.duration_secs`
+ * ou `info.duration` — número > 600 é segundos (-> min), número <= 600
+ * já é minutos, string "HH:MM:SS" vira h*60+m. Sem duração válida em
+ * nenhuma forma, devolve undefined (nunca inventa). O fetchPanelInfo
+ * devolve o JSON cru do Xtream (`{ info, movie_data }`), então a
+ * duração é lida do `info` aninhado, igual ao play e ao Player. Série
+ * não tem duração no get_series_info — o fallback só é chamado para
+ * filme; se um dia vier algo, a mesma normalização vale.
+ */
+export function normalizePanelDuration(info: Record<string, unknown> | null): number | undefined {
+  if (!info) return undefined;
+  const meta = (info.info ?? {}) as Record<string, unknown>;
+  const rawDur = meta.duration_secs ?? meta.duration;
+  if (typeof rawDur === "number" && rawDur > 0) {
+    return rawDur > 600 ? Math.round(rawDur / 60) : Math.round(rawDur);
+  }
+  if (typeof rawDur === "string" && rawDur.includes(":")) {
+    const parts = rawDur.split(":").map(Number);
+    if (parts.length === 3 && parts.every(Number.isFinite)) {
+      return parts[0] * 60 + parts[1];
+    }
+  }
+  return undefined;
+}
+
+/** GET /api/panel/info + normalização acima — duração do painel em minutos. */
+export async function fetchPanelDurationMinutes(
+  type: "movie" | "series",
+  id: number,
+): Promise<number | undefined> {
+  const info = await fetchPanelInfo(type, id);
+  return normalizePanelDuration(info);
+}
+
 /** Herói rotativo com os filmes do painel (nunca TMDB).
  *
  * Prioridade: filmes da categoria "Lancamentos" do painel (as entradas já
@@ -1083,6 +1128,53 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
     () => (focusedTitle?.key ? candidates.find((e) => e.key === focusedTitle.key) : undefined),
     [focusedTitle, candidates],
   );
+  /* tudoTV5 (item 4): o herói focado NÃO pode congelar o primeiro "sem
+     duração" — o `tv:focus-title` traz a duração do cartão SÓ se o
+     resolve do cartão já tinha chegado quando o foco pousou (o provider
+     emite uma vez por cartão); quando o cartão resolve depois, o herói
+     ficava sem duração para sempre (foi o "Academia mostrou 2x e 1x não",
+     "A Lista/Atlantis nunca"). O herói resolve o título focado ELE
+     MESMO com details:true — a MESMA fonte do detalhe/play (TMDB
+     `runtime` / `episode_run_time[0]`, via /api/tmdb-resolve) e a MESMA
+     chave de cache `:d` do cartão, então é o mesmo pedido (sem chamada
+     extra quando o cartão já resolveu) e o herói re-renderiza quando o
+     resolve chega. Sem runtime na fonte, não mostra nada (nunca
+     inventado). O valor do evento continua valendo quando já existe
+     (instantâneo, sem esperar a rede). */
+  const focusedMeta = useTmdbMeta(
+    focusedTitle
+      ? {
+          key: focusedEntry?.key ?? focusedTitle.key ?? `tv-${focusedTitle.title}`,
+          title: focusedTitle.title ?? "",
+          year: focusedYear,
+          kind: focusedEntry?.kind ?? (focusedTitle.kind === "series" ? "series" : "movie"),
+          details: true,
+        }
+      : null,
+  );
+  /* tudoTV5 (item 4 — complemento): fallback da duração no painel para
+     o herói focado — mesma regra do detalhe/play (`meta?.runtime ??
+     panelDuration`). Busca o painel SÓ quando o TMDB já resolveu sem
+     runtime (sem ele, nada muda e não há chamada extra no caso comum);
+     sem entrada do painel (título focado fora do catálogo do herói) não
+     há id para buscar e nada é inventado. Só filme: série não tem
+     duração no get_series_info. */
+  const [focusedPanelDuration, setFocusedPanelDuration] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setFocusedPanelDuration(undefined);
+    if (!focusedTitle || focusedMeta === undefined || focusedMeta?.runtime) return;
+    if (focusedEntry?.kind !== "movie" || focusedEntry?.panel?.type !== "movie") return;
+    const id = focusedEntry.panel.id;
+    if (typeof id !== "number" || id <= 0) return;
+    let alive = true;
+    void fetchPanelDurationMinutes("movie", id).then((min) => {
+      if (alive) setFocusedPanelDuration(min);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedTitle?.key, focusedMeta, focusedEntry]);
   /* tudoTV4: quando o `tv:focus-title` chega com um título focado,
      pré-resolve o stream dele — o aquecimento roda enquanto o usuário
      navega por setas, então o play abre quente. Só no modo TV (o evento
@@ -1154,6 +1246,38 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
   useEffect(() => setHeroOverviewExpanded(false), [index, slides.length]);
   const active = slides[Math.min(index, slides.length - 1)] ?? slides[0];
   const activeMeta: TmdbMeta | null | undefined = active ? metas.get(active.key) : undefined;
+  /* tudoTV5 (item 4): o herói rotativo também mostra a duração — o
+     `activeMeta` acima vem SEM details (sem runtime). Resolve SÓ o slide
+     ativo com details:true: mesma fonte do detalhe/play (TMDB runtime via
+     /api/tmdb-resolve, mesma chave `:d` do cartão) e atualiza quando o
+     resolve chega, em vez de nascer sem duração. */
+  const activeDetailsMeta = useTmdbMeta(
+    active
+      ? { key: active.key, title: active.name, year: active.year, kind: active.kind, details: true }
+      : null,
+  );
+  /* tudoTV5 (item 4 — complemento): fallback da duração no painel para
+     o herói rotativo — mesma regra do detalhe/play (`meta?.runtime ??
+     panelDuration`). Busca o painel SÓ quando o TMDB do slide ativo já
+     resolveu sem runtime; o valor chega depois e o herói atualiza, sem
+     congelar o primeiro "sem duração". Só filme: série não tem duração
+     no get_series_info. */
+  const [activePanelDuration, setActivePanelDuration] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setActivePanelDuration(undefined);
+    if (activeDetailsMeta === undefined || activeDetailsMeta?.runtime) return;
+    if (!active || active.kind !== "movie" || active.panel?.type !== "movie") return;
+    const id = active.panel.id;
+    if (typeof id !== "number" || id <= 0) return;
+    let alive = true;
+    void fetchPanelDurationMinutes("movie", id).then((min) => {
+      if (alive) setActivePanelDuration(min);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.key, activeDetailsMeta]);
   /* tudo24: cadeia de fallback do backdrop — TMDB primeiro, painel depois.
      Se uma URL quebrar, tenta a próxima; só tira o slide quando acabarem. */
   const bgCandidates = useMemo(() => {
@@ -1178,6 +1302,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
      oscilação ★8.0/★7.6 do herói. Enquanto o TMDB resolve, não mostra ★. */
   const displayRating = activeMeta?.rating;
   const displayYear = activeMeta?.year ?? active.year;
+  const displayDurationText = formatDurationMinutes(activeDetailsMeta?.runtime ?? activePanelDuration);
   const displayOverview = activeMeta?.overview ?? active.overview;
   const displayGenres =
     activeMeta && activeMeta.genres.length > 0 ? activeMeta.genres : heroGenres(active);
@@ -1201,6 +1326,16 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
         } satisfies CatalogueEntry);
       openPanel(entry);
     };
+    /* tudoTV5 (item 4): duração instantânea do evento OU a resolvida
+       pelo hook (chega depois — o herói atualiza, não congela o primeiro
+       "sem duração"). Complemento: sem runtime no TMDB em nenhuma das
+       duas, vale a duração do painel (mesma regra do detalhe/play).
+       Sem runtime em nenhuma fonte, nada aparece. */
+    const focusedDurationLive =
+      focusedDuration !== undefined && Number.isFinite(focusedDuration) && focusedDuration > 0
+        ? focusedDuration
+        : (focusedMeta?.runtime ?? focusedPanelDuration);
+    const focusedDurationText = formatDurationMinutes(focusedDurationLive);
     return (
       <section className="tv-hero tv-hero-focused relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
         {focusedBg && (
@@ -1237,9 +1372,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
                 </span>
               ) : null}
               {focusedYear ? <span>{focusedYear}</span> : null}
-              {formatDurationMinutes(focusedDuration) ? (
-                <span>{formatDurationMinutes(focusedDuration)}</span>
-              ) : null}
+              {focusedDurationText ? <span>{focusedDurationText}</span> : null}
             </div>
             {focusedTitle.synopsis ? (
               <p className="mt-3 max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:mt-4 md:text-[15px]">
@@ -1317,6 +1450,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               </span>
             ) : null}
             {displayYear ? <span>{displayYear}</span> : null}
+            {displayDurationText ? <span>{displayDurationText}</span> : null}
             {displayGenres.map((g) => (
               <span
                 key={g}

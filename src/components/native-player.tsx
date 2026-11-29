@@ -17,6 +17,26 @@ import { tvHistoryPushLayer, tvHistoryRemoveLayer } from "@/lib/tv-history";
 import { decideSurfaceTap } from "@/lib/surface-tap";
 import { ReportBrokenButton, type ReportBrokenInfo } from "@/components/report-broken-button";
 
+/** tudoTV5 (item 6): o volume sobrevive ao play frio — guardado no
+    localStorage a cada mudança e lido na abertura do player. Antes, cada
+    título novo nascia com useState(2) e o volume voltava a 2. Escala 0–4
+    (o ganho do Web Audio); fora do 0–4 ou sem valor guardado, volta a 2. */
+const VOLUME_STORAGE_KEY = "cineplus:volume";
+const DEFAULT_VOLUME = 2;
+function readStoredVolume(): number {
+  if (typeof window === "undefined") return DEFAULT_VOLUME;
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw === null) return DEFAULT_VOLUME;
+    const value = Number(raw);
+    return Number.isFinite(value)
+      ? Math.min(4, Math.max(0, value))
+      : DEFAULT_VOLUME;
+  } catch {
+    return DEFAULT_VOLUME;
+  }
+}
+
 export type NativeSource = {
   /** the CDN itself — played straight from the viewer's IP */
   url: string;
@@ -131,7 +151,7 @@ export function NativePlayer({
    */
   const audioBoost = useRef<{ ctx: AudioContext; gain: GainNode } | null>(null);
   /** Ganho alvo (0 a 4). O slider de volume controla este valor. */
-  const gainTarget = useRef(2);
+  const gainTarget = useRef(readStoredVolume());
   const ensureAudioBoost = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -180,6 +200,9 @@ export function NativePlayer({
   const markFirstFrame = useCallback(() => {
     const done = () => {
       setHasFrame(true);
+      /* tudoTV5 (item 11): o prazo absoluto morre aqui — o 1º quadro
+         chegou, o carregamento inicial terminou. */
+      firstFrameRef.current = true;
       onFirstFrameRef.current?.();
     };
     const video = videoRef.current;
@@ -221,6 +244,9 @@ export function NativePlayer({
     if (node) node.setAttribute("referrerpolicy", "no-referrer");
   }, []);
   const shellRef = useRef<HTMLDivElement>(null);
+  /** tudoTV5 (item 7): o botão play/pause — alvo do foco inicial do
+      player no modo TV (ver o efeito de mount abaixo). */
+  const playPauseRef = useRef<HTMLButtonElement>(null);
   const hideTimer = useRef<number | null>(null);
   const lastSaved = useRef(0);
   const recovery = useRef({ network: 0, media: 0, escalated: false });
@@ -282,6 +308,13 @@ export function NativePlayer({
       disparar a escalada sem esperar o ciclo inteiro quando a recarga
       não recebe nenhum byte. */
   const escalateRef = useRef<(() => void) | null>(null);
+  /** tudoTV5 (item 11): prazo absoluto do carregamento inicial — ver o
+      efeito do prazo abaixo. firstFrameRef é "grudento": marca o 1º
+      quadro DESTE título e só zera na troca de título/episódio (ou no
+      retry manual), para o prazo nunca disparar no meio de um filme que
+      já toca. autoplayBlockedRef é o espelho do estado de mesmo nome. */
+  const firstFrameRef = useRef(false);
+  const autoplayBlockedRef = useRef(false);
   /* tudo20: o watchdog do intervalo roda numa closure antiga, então espelha
      sourceIndex/playable em refs para ele ver a fonte atual. trialRef marca
      que a fonte atual veio do watchdog (troca por trava no meio) — se ela
@@ -310,15 +343,22 @@ export function NativePlayer({
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
-  const [volume, setVolume] = useState(2);
+  const [volume, setVolume] = useState<number>(readStoredVolume);
   const [muted, setMuted] = useState(false);
-  /* Sincroniza o ganho de volume (0 a 4) com o estado do slider. */
+  /* Sincroniza o ganho de volume (0 a 4) com o estado do slider — e
+     persiste o valor (tudoTV5, item 6): o próximo título lê daqui. */
   useEffect(() => {
     gainTarget.current = volume;
     const boost = audioBoost.current;
     if (boost) boost.gain.gain.value = volume;
     const video = videoRef.current;
     if (video) video.volume = 1;
+    try {
+      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+    } catch {
+      /* armazenamento indisponível (privado, TV) — o volume da sessão
+         continua valendo; só não sobrevive ao reload. */
+    }
   }, [volume]);
   const [chrome, setChrome] = useState(true);
   const [menu, setMenu] = useState<null | "captions" | "source" | "speed" | "audio">(null);
@@ -337,6 +377,11 @@ export function NativePlayer({
       botão central de play é o único caminho, e o spinner do filho pode
       aparecer mesmo sem quadro (o overlay do pai está transparente). */
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  /* tudoTV5 (item 11): espelho do autoplayBlocked para o prazo absoluto
+     (o efeito do prazo vive numa closure antiga, igual ao watchdog). */
+  useEffect(() => {
+    autoplayBlockedRef.current = autoplayBlocked;
+  }, [autoplayBlocked]);
   const [flash, setFlash] = useState<null | "back" | "forward">(null);
   /* tudo53 (GAP 2): aviso transitório curto junto aos controles — ex.:
      "Sem legendas neste vídeo" quando o L/C é apertado sem faixas.
@@ -351,8 +396,14 @@ export function NativePlayer({
   const [everPlayed, setEverPlayed] = useState(false);
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
+  /** tudoTV5 (item 11): re-arma o prazo absoluto no "Tentar novamente"
+      manual (retryAll) — sem isto, um retry depois do prazo estourado
+      ficaria sem prazo nenhum. */
+  const [loadEpoch, setLoadEpoch] = useState(0);
   const nextFired = useRef(false);
   const tap = useRef({ at: 0, x: 0, timer: 0 });
+  /** tudoTV5 (item 6): último keydown de volume — dedup do passo duplo. */
+  const lastVolumeKeyRef = useRef({ key: "", at: 0 });
 
   /* drop h265-only files when this browser cannot decode them: a black screen
      is worse than starting on a lower resolution */
@@ -403,6 +454,8 @@ export function NativePlayer({
     setHasFrame(false);
     setEverPlayed(false);
     setAutoplayBlocked(false);
+    /* tudoTV5 (item 11): novo título/episódio — o prazo absoluto rearma. */
+    firstFrameRef.current = false;
     reloadGuardRef.current = null;
     trialRef.current = null;
     resumeOverride.current = null;
@@ -435,13 +488,24 @@ export function NativePlayer({
        o primeiro quadro desta tentativa (sem quadro preto na troca de
        fonte ou na recuperação de trava no meio do filme). */
     setHasFrame(false);
-    if (!video || !source || !url) return;
+    if (!video) return;
     /* tudoTV4 (frente B — convergência): estado terminal — depois de
        failed, só o "Tentar novamente" (retryAll, que zera o failedRef
        antes de bumpar a generation) reinicia o transporte. Sem isto,
        qualquer bump de generation/sourceKey ressuscitava o player
        depois do erro e o overlay voltava a ciclar estados sem parar. */
     if (failedRef.current) return;
+    if (!source || !url) {
+      /* tudoTV5 (item 11): sem fonte para tentar (ex.: só HEVC e o
+         navegador não decodifica — playable vazio — ou fonte sem URL nem
+         proxy) o efeito saía em silêncio: sem timer, sem escalada, sem
+         erro — e o overlay do pai ficava em "Carregando vídeo…" para
+         sempre. Sem transporte, é falha terminal de uma vez. */
+      failedRef.current = true;
+      setFailed(true);
+      onErrorRef.current?.();
+      return;
+    }
 
     let hls: import("hls.js").default | null = null;
     let cancelled = false;
@@ -576,6 +640,13 @@ export function NativePlayer({
         setAttempt(0);
         return;
       }
+      /* tudoTV5 (item 11): a escalada terminal também trava o failedRef
+         — antes só o setFailed(true) era chamado e o guarda do efeito de
+         transporte (failedRef, tudoTV4) continuava aberto: um bump de
+         generation depois do erro podia ressuscitar o player. O watchdog
+         já fazia assim; aqui faltava. O retryAll continua sendo a única
+         saída (ele zera o failedRef). */
+      failedRef.current = true;
       setFailed(true);
       onError?.();
     };
@@ -814,6 +885,38 @@ export function NativePlayer({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey, sourceIndex, attempt, generation]);
+
+  /**
+   * tudoTV5 (item 11): prazo ABSOLUTO do carregamento inicial — 120s.
+   *
+   * A cadeia normal já termina sozinha (MP4 frio 30s + 2 recargas de 14s
+   * + HLS 10s por tentativa ≈ 78s no pior caso do painel; cada tentativa
+   * tem o seu timer e a escalada acaba em erro). Mas a cadeia só termina
+   * se TODOS os caminhos tiverem timer — o 3º play frio de Academia
+   * ficou ~30s em "Carregando vídeo…" 0:00 sem chegar ao fim, e um
+   * caminho sem timer (ou uma escalada que não dispara) deixava o overlay
+   * parado para sempre. Este prazo não depende de nenhum timer do
+   * transporte: 120s sem 1º quadro e sem falha, o overlay chega ao estado
+   * final — tela de erro de uma vez (o pai mostra "Tentar novamente" no
+   * painel, ou cai para o embed fora dele). 120s passa folgado do pior
+   * caso legítimo do painel (78s), então não corta play frio lento que
+   * ia dar certo. Não rearma por tentativa (as recargas bumpam
+   * generation, não sourceKey/loadEpoch) — é absoluto desde o início da
+   * carga. Não dispara depois do 1º quadro (firstFrameRef é grudento)
+   * nem com o autoplay bloqueado (ali o estado final é o botão central
+   * de play, esperando o toque — não é erro).
+   */
+  useEffect(() => {
+    if (firstFrameRef.current || failedRef.current) return;
+    const id = window.setTimeout(() => {
+      if (firstFrameRef.current || failedRef.current || autoplayBlockedRef.current)
+        return;
+      failedRef.current = true;
+      setFailed(true);
+      onErrorRef.current?.();
+    }, 120_000);
+    return () => window.clearTimeout(id);
+  }, [sourceKey, loadEpoch]);
 
   /* --------------------------------------------------------------- listeners */
 
@@ -1334,6 +1437,31 @@ export function NativePlayer({
     poke();
   }, [caption, captionTracks, poke, showNotice]);
 
+  /* tudoTV5 (item 7): foco inicial do player SEMPRE no play/pause.
+     A corrida: ao abrir o player, o "Assistir Agora" (o [data-tv-primary]
+     do detalhe) desmonta e o foco cai no body; o provider de TV refoca
+     em ~120ms — mas o NativePlayer só monta quando o stream resolve
+     (segundos depois), então nesse instante NÃO existe [data-tv-primary]
+     no player e o provider cai no 1º candidato, o "Voltar". Quando o
+     NativePlayer monta, o foco já é válido e nada mais o move — por isso
+     o foco caía no "Voltar" só às vezes (resolve rápido = primary a tempo;
+     resolve lento = Voltar). O mount do NativePlayer é o instante exato
+     em que o botão passa a existir: focar aqui fecha a corrida sem tocar
+     no provider (ele só age com o foco perdido — o foco aqui é válido e
+     ele registra como último conhecido; o observer dele só refoca
+     escopos NOVOS, e o do player já é conhecido). Só no modo TV; fora
+     dele, nada muda. Não rouba o foco de fora do player. */
+  useEffect(() => {
+    if (!document.documentElement.classList.contains("tv-mode")) return;
+    const button = playPauseRef.current;
+    if (!button) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active === button) return;
+    if (active && active !== document.body && !shellRef.current?.contains(active)) return;
+    button.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       /* tudo34: com a tela de erro de reprodução aberta (failed), nenhum
@@ -1410,17 +1538,38 @@ export function NativePlayer({
            seja, 10% por toque na escala 0–100): 0,1 era 2,5% por toque
            e subir o volume do 0 ao máximo levava 40 toques. O slider de
            ponteiro continua com o passo fino (0,05); só as teclas ↑/↓
-           mudam. */
+           mudam.
+           tudoTV5 (item 6): UM passo por pressão — o teste ao vivo mediu
+           +0,4 e depois +0,8 num só toque. Não há um segundo handler de
+           volume no código (o provider de TV devolve as setas ao player
+           e o pai não toca em volume): o passo duplo vinha de keydowns
+           repetidos do mesmo toque — `event.repeat` (tecla segurada, ou
+           o controle/WebView da TV que redispara o keydown) e um segundo
+           keydown idêntico com repeat=false. O handler contava cada um.
+           Agora repetição é ignorada e um segundo keydown igual dentro
+           de 120ms também (um toque humano não repete a mesma tecla
+           nesse intervalo). Com o foco no slider, o handler nem chega
+           aqui (o return para INPUT acima deixa só o passo nativo de
+           0,05); com o foco fora dele, o passo daqui é o único — nunca
+           os dois juntos. */
         case "arrowup":
+        case "arrowdown": {
           event.preventDefault();
-          setVolume((v) => Math.min(4, Math.round((v + 0.4) * 100) / 100));
+          if (event.repeat) break;
+          const now = Date.now();
+          if (
+            lastVolumeKeyRef.current.key === event.key &&
+            now - lastVolumeKeyRef.current.at < 120
+          )
+            break;
+          lastVolumeKeyRef.current = { key: event.key, at: now };
+          const delta = event.key.toLowerCase() === "arrowup" ? 0.4 : -0.4;
+          setVolume((v) =>
+            Math.min(4, Math.max(0, Math.round((v + delta) * 100) / 100)),
+          );
           poke();
           break;
-        case "arrowdown":
-          event.preventDefault();
-          setVolume((v) => Math.max(0, Math.round((v - 0.4) * 100) / 100));
-          poke();
-          break;
+        }
         /* tudo52: o Escape NÃO vive mais aqui — o Player (pai) é o dono
            do Escape: tela cheia → menu do player → episódios → menu de
            opções → detalhe → histórico. Antes os dois handlers (este e o
@@ -1449,6 +1598,9 @@ export function NativePlayer({
        transporte do estado terminal — zera também o bloqueio de autoplay
        e o guarda de nenhum-byte. */
     setAutoplayBlocked(false);
+    /* tudoTV5 (item 11): nova tentativa manual — o prazo absoluto rearma. */
+    firstFrameRef.current = false;
+    setLoadEpoch((n) => n + 1);
     reloadGuardRef.current = null;
     resumeOverride.current = null;
     sameSourceRetriesRef.current = 0;
@@ -1530,6 +1682,9 @@ export function NativePlayer({
 
   const progress = duration > 0 ? (time / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
+  /* tudoTV5 (item 6): % do volume na tela — escala 0–4, ou seja,
+     volume/4 em %. Mudo = 0%. */
+  const volumePct = Math.round(((muted ? 0 : volume) / 4) * 100);
 
   return (
     <div
@@ -1771,7 +1926,7 @@ export function NativePlayer({
             <button type="button" onClick={() => seekBy(-10)} aria-label="Voltar 10 segundos" title="Voltar 10 segundos (←)" className="p-1.5 text-white/85 hover:text-white">
               <RewindIcon width={17} height={17} />
             </button>
-            <button type="button" onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} title={playing ? "Pausar (Espaço)" : "Assistir (Espaço)"} data-tv-primary="true" className="p-1.5 text-white hover:text-white/80">
+            <button type="button" ref={playPauseRef} onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} title={playing ? "Pausar (Espaço)" : "Assistir (Espaço)"} data-tv-primary="true" className="p-1.5 text-white hover:text-white/80">
               {playing ? <PauseIcon width={19} height={19} /> : <PlayIcon width={19} height={19} />}
             </button>
             <button type="button" onClick={() => seekBy(10)} aria-label="Avançar 10 segundos" title="Avançar 10 segundos (→)" className="p-1.5 text-white/85 hover:text-white">
@@ -1797,8 +1952,16 @@ export function NativePlayer({
                   video.muted = next === 0;
                 }}
                 aria-label="Volume"
+                aria-valuetext={`${volumePct}%`}
                 className="hidden h-1 w-16 cursor-pointer appearance-none rounded-full bg-white/30 accent-white sm:block"
               />
+              {/* tudoTV5 (item 6): % visível — antes o volume só existia
+                  na posição do slider, sem número nenhum na tela. O
+                  chrome aparece a cada toque (poke), então o % está
+                  visível durante o ajuste. */}
+              <span className="w-9 shrink-0 text-[11.5px] tabular-nums text-white/70">
+                {volumePct}%
+              </span>
             </div>
 
             <span className="ml-1 text-[11.5px] tabular-nums text-white/70">

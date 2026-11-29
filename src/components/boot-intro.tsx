@@ -44,7 +44,16 @@ const SCRIPT = `(function(){
     var seen = sessionStorage.getItem('nf.intro');
     var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var player = /^\\/(?:app\\/)?(watch|play)(\\/|$)/.test(location.pathname);
-    if (seen || calm || player) { kill(); return; }
+    /* tudoTV5 (item 10): na TV o boot toca DE NOVO na Início logada. O
+       nf.intro é por aba/sessão, então o boot que tocou no login (a
+       mesma aba, antes do redirect) matava o da Início no ato: o
+       primeiro quadro logado era o esqueleto — é por isso que o efeito
+       existia na carga sem sessão e sumia na logada. A classe tv-mode
+       já está no html na primeira tinta (o layout a põe no servidor),
+       então o script a lê aqui. Fora da TV nada muda (uma vez por aba,
+       como antes); no player e com reduced-motion continua matando. */
+    var tv = document.documentElement.classList.contains('tv-mode');
+    if ((seen && !tv) || calm || player) { kill(); return; }
     sessionStorage.setItem('nf.intro', '1');
   } catch (e) {
     /* private mode: still show it, the CSS timeout below cleans up */
@@ -72,7 +81,13 @@ export function BootIntro({ posters = [], hidden = false }: { posters?: string[]
           header `x-nf-tv` do middleware com `?tv=1`) E há capas para o
           mural; aí o boot nasce visível e o script inline abaixo toca
           a abertura completa (~1,2 s) antes de esconder. Sem capas, o
-          hidden continua true e o preto+logo não volta. */}
+          hidden continua true e o preto+logo não volta.
+          tudoTV5 (item 10): duas causas matavam esse boot na prática —
+          o `?tv=1` se perdia no redirect do login (afterAuth agora o
+          carrega) e o `nf.intro` da aba, já marcado pelo boot do login,
+          matava o da Início no ato (o script agora ignora o marcador
+          quando `html.tv-mode` está presente). Sem as duas, o primeiro
+          quadro logado era o esqueleto. */}
       <div id="nf-boot" aria-hidden="true" className={hidden ? "nf-boot-gone" : undefined}>
         {/* tudo55: mural de capas REAIS atrás da marca — só quando o layout
             passa capas (visitante deslogado). As 8 primeiras carregam

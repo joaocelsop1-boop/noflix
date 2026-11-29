@@ -167,10 +167,28 @@ export default function LoginPage() {
     };
   }, [waHelpUrl]);
 
-  /* destino após entrar: /planos com o plano do site de vendas, ou a Início */
+  /* destino após entrar: /planos com o plano do site de vendas, ou a Início.
+     tudoTV5 (item 10 + flash do "Baixar aplicativo"): carrega o `?tv=1`
+     junto nos DOIS ramos — sem ele, a Início logada carrega sem a flag e:
+     (a) o middleware não põe o header x-nf-tv, o layout não detecta TV e
+     o boot do logado nasce escondido (causa 1 do boot sumido; a causa 2
+     é o `nf.intro` em boot-intro.tsx); (b) a primeira tinta da home
+     pós-login depende só do UA da TV — se o UA não casa com a lista, a
+     barra + rodapé com "Baixar aplicativo" aparecem até a hidratação.
+     O destino e o recarregamento total NÃO mudam: só a flag de TV viaja
+     junto quando a página atual já a tinha (o middleware já preserva a
+     flag nos redirects dele pelo mesmo motivo — o clone da URL preserva
+     a query). Sem `tv=1` na URL atual, o destino sai exatamente como antes. */
   const afterAuth = () => {
-    const plano = new URLSearchParams(window.location.search).get("plano");
-    return plano ? appUrl(`/planos?plano=${encodeURIComponent(plano)}`) : appUrl("/");
+    const params = new URLSearchParams(window.location.search);
+    const tvSuffix = params.get("tv") === "1" ? "tv=1" : "";
+    const plano = params.get("plano");
+    if (plano) {
+      const dest = appUrl(`/planos?plano=${encodeURIComponent(plano)}`);
+      return tvSuffix ? `${dest}&${tvSuffix}` : dest;
+    }
+    const dest = appUrl("/");
+    return tvSuffix ? `${dest}?${tvSuffix}` : dest;
   };
 
   useEffect(() => {
@@ -224,7 +242,11 @@ export default function LoginPage() {
              por recarregamento total para a store hidratar já com ele —
              senão o portão de perfis apareceria sobre a Início. */
           ensureDefaultProfile(me.user?.name);
-          window.location.href = afterAuth();
+          /* tudoTV5 (Voltar): replace, não href — o PUSH deixava a
+             entrada /login viva debaixo da home, e o Voltar caía nela e
+             reentrava. O replace mantém o recarregamento total e o
+             destino; só não empilha o /login no histórico. */
+          window.location.replace(afterAuth());
         }
       })
       .catch(() => {});
@@ -252,7 +274,10 @@ export default function LoginPage() {
         // servidor, e o router.replace nem sempre refletia isso de primeira
         // (o usuário ficava na tela de login e só entrava após refresh
         // manual). Com o reload, o middleware e a página já veem a sessão.
-        window.location.href = afterAuth();
+        // tudoTV5 (Voltar): replace, não href — ver o comentário no
+        // redirect de já-logado acima: sem a entrada /login no histórico,
+        // o Voltar não cai no login e reentra.
+        window.location.replace(afterAuth());
       } else {
         const result = await panelRegister({
           name: name.trim(),
@@ -265,7 +290,9 @@ export default function LoginPage() {
           return;
         }
         ensureDefaultProfile(name.trim());
-        window.location.href = afterAuth();
+        // tudoTV5 (Voltar): replace, não href — mesmo motivo dos dois
+        // redirects acima: o /login não fica no histórico.
+        window.location.replace(afterAuth());
       }
     } catch {
       // Antes não havia catch: se o fetch falhasse (rede, timeout), nada
@@ -278,6 +305,37 @@ export default function LoginPage() {
 
   return (
     <main className="tv-login relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#07080f] px-4 py-10">
+      {/* tudoTV5 (item 3): o login da TV cabe na viewport COM MARGEM a 720p
+          e 1080p, sem rolagem — overrides SÓ do modo TV, SÓ desta página
+          (globals.css NÃO foi tocado: estas regras têm a mesma
+          especificidade das de lá e vencem por virem depois no documento;
+          fora do modo TV nenhuma delas existe, e no desktop/celular a
+          página é byte a byte a mesma). O que muda na TV: sem a tagline e
+          sem a fileira "EM DESTAQUE" (o mural de fundo já mostra os filmes
+          de verdade — a fileira só existia porque no celular o mural fica
+          coberto pelo cartão), cabeçalho e cartão compactados, e o QR de
+          suporte encolhe em telas baixas (≤800px de altura) para não
+          cobrir a borda direita do cartão. Conta de alturas no relatório
+          da frente (base medida ao vivo 29/11: ~1120px a 1920w). */}
+      <style>{`
+        html.tv-mode .tv-login { padding-top: .5rem; padding-bottom: .5rem; }
+        html.tv-mode .tv-login .wordmark { font-size: 36px; }
+        html.tv-mode .tv-login-tagline { display: none; }
+        html.tv-mode .tv-login-strip { display: none; }
+        html.tv-mode .tv-login-card { margin-top: 1.25rem; padding: 1.25rem 1.75rem; }
+        html.tv-mode .tv-login-card h1 { font-size: 1.4rem; margin-bottom: .75rem; }
+        html.tv-mode .tv-login-card form { margin-top: 1.25rem; }
+        html.tv-mode .tv-login-card input { padding: .7rem 1rem; }
+        html.tv-mode .tv-login-card [data-tv-primary] { padding: .8rem 1rem; }
+        html.tv-mode .tv-login-card form + div { margin-top: .75rem; }
+        html.tv-mode .tv-login-card > p { margin-top: 1rem; }
+        @media (max-height: 800px) {
+          html.tv-mode .tv-support-qr { padding: .6rem .75rem; gap: .75rem; }
+          html.tv-mode .tv-support-qr p { display: none; }
+          html.tv-mode .tv-support-qr-tile { padding: 6px; }
+          html.tv-mode .tv-support-qr-tile img { width: 96px; height: 96px; }
+        }
+      `}</style>
       {/* tudo54 (parte 3): mural de capas REAIS atrás do login — os
           mesmos filmes do catálogo (TMDB via /api/catalogue). Só renderiza
           quando há capas; sem elas, o fundo escuro de sempre. */}
@@ -308,7 +366,7 @@ export default function LoginPage() {
       <Link href={appUrl("/")} aria-label="CinePlus home">
         <Wordmark className="nf-rise text-[34px] md:text-[40px]" />
       </Link>
-      <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-white/40">
+      <p className="tv-login-tagline mt-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-white/40">
         You&apos;re watching · CinePlus
       </p>
 

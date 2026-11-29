@@ -388,17 +388,53 @@ html.tv-mode [data-tv-hide] { display: none !important; }
   outline-offset: 3px;
   border-radius: 6px;
 }
-/* Cartão focado (TV): zoom FORTE + anel vermelho + sombra + elevação.
-   :focus junto com :focus-visible — o foco espacial é programático e nem
-   sempre casa com :focus-visible; na TV não há mouse para confundir. */
+/* Cartão focado (TV): zoom FORTE + anel duplo branco+vermelho + sombra +
+   elevação. tudoTV5 (item 2): o anel antigo (só 4px de vermelho) sumia
+   sob a prévia — restavam finas linhas nas bordas. O anel agora é duplo
+   (branco por dentro, vermelho grosso por fora, com brilho) e o cartão
+   cresce mais (1.15) e sobe acima dos vizinhos (z-30), para ser
+   inconfundível a distância. :focus junto com :focus-visible — o foco
+   espacial é programático e nem sempre casa com :focus-visible; na TV
+   não há mouse para confundir. */
 .tv-mode [data-tv-card]:focus,
 .tv-mode [data-tv-card]:focus-visible {
-  transform: scale(1.12);
-  z-index: 10;
+  transform: scale(1.15);
+  z-index: 30;
   outline: none;
   box-shadow:
-    0 0 0 4px #e50914,
+    0 0 0 4px #fff,
+    0 0 0 9px #e50914,
+    0 0 32px rgba(229, 9, 20, 0.55),
     0 24px 48px -8px rgba(0, 0, 0, 0.85);
+}
+/* tudoTV5 (item 2): o cartão focado nunca para meio escondido — o
+   scrollIntoView do motor respeita esta margem (cabeçalho fixo em cima,
+   borda inferior embaixo). */
+html.tv-mode [data-tv-card] {
+  scroll-margin-block: 120px;
+  scroll-margin-inline: 24px;
+}
+/* tudoTV5 (item 2): respiro vertical na fileira para o cartão crescido
+   (1.15) não ser cortado pelo scroller — o zoom cresce ~30px para cima
+   e para baixo do cartão. */
+html.tv-mode [data-tv-row] [role="list"] {
+  padding-top: 28px;
+  padding-bottom: 36px;
+}
+/* tudoTV5 (item 2): a prévia NUNCA cobre o cartão focado no modo TV —
+   guarda de CSS (o JS também não a abre mais no foco/hover em TV). O
+   herói já mostra as infos do título focado. Fora do modo TV, a prévia
+   funciona como antes. */
+html.tv-mode [data-tv-preview] {
+  display: none !important;
+}
+/* tudoTV5 (item 2): o ▶ da prévia (e qualquer botão dentro dela), SE
+   existir/for focado por outro caminho, mostra anel de foco forte. */
+html.tv-mode [data-tv-preview] button:focus,
+html.tv-mode [data-tv-preview] button:focus-visible {
+  outline: 4px solid #e50914;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 8px rgba(229, 9, 20, 0.45);
 }
 .tv-mode [data-tv-card] + div > p { font-size: 1.05rem; }
 

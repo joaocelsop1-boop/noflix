@@ -14,7 +14,7 @@ import {
 } from "@/components/icons";
 import { useStore } from "@/components/store";
 import { PosterTile } from "@/components/row";
-import { panelPlayUrl } from "@/components/panel-home";
+import { fetchPanelDurationMinutes, panelPlayUrl } from "@/components/panel-home";
 import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
 import { useTmdbMeta } from "@/lib/tmdb-client";
@@ -458,12 +458,43 @@ function PanelModalBody({
        morre no 1º quadro ou em 30s (MEDIA_TTL). */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.key]);
-  const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind });
+  /* tudoTV5 (item 4): details:true — SEM ele o runtime nunca vinha
+     (o modal pedia o meta sem detalhe) e o modal nunca mostrava duração,
+     mesmo com o detalhe/play mostrando ("83min"/"100min"/"94min"). Com
+     details:true, é a MESMA fonte do detalhe/play: TMDB `runtime`
+     (filme) / `episode_run_time[0]` (série) via /api/tmdb-resolve, mesma
+     chave `:d` do cartão — sem runtime na fonte, não mostra nada. */
+  const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind, details: true });
+  /* tudoTV5 (item 4 — complemento): fallback da duração no painel —
+     o detalhe/play usa `meta?.runtime ?? panelDuration` (get_vod_info)
+     e o modal usava SÓ o TMDB: um filme sem runtime no TMDB mas com
+     duração no painel mostrava duração no play e nada no modal. Busca o
+     painel SÓ quando o TMDB já resolveu sem runtime (sem ele, nada muda
+     e não há chamada extra no caso comum); sem runtime em nenhuma fonte,
+     não mostra nada (nunca inventado). Só filme: série não tem duração
+     no get_series_info. */
+  const [panelDuration, setPanelDuration] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setPanelDuration(undefined);
+    if (meta === undefined || meta?.runtime) return;
+    if (entry.kind !== "movie" || entry.panel?.type !== "movie") return;
+    const id = entry.panel?.id;
+    if (typeof id !== "number" || id <= 0) return;
+    let alive = true;
+    void fetchPanelDurationMinutes("movie", id).then((min) => {
+      if (alive) setPanelDuration(min);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.key, meta]);
   const displayName = cleanTitle(entry.name).title;
   const year = entry.year ?? meta?.year;
   /* tudo52 (K3): TMDB quando há, catálogo (pré-resolvido ou painel)
      quando não há — ver PanelPosterCard. */
   const rating = meta?.rating ?? entry.rating;
+  const runtime = meta?.runtime ?? panelDuration;
   const overview = meta?.overview ?? entry.overview;
   const genres = meta && meta.genres.length > 0 ? meta.genres : [];
   /* tudo53 (GAP 3): a imagem do cabeçalho NÃO pode trocar no meio do
@@ -594,6 +625,7 @@ function PanelModalBody({
                 </span>
               ) : null}
               {year ? <span>{year}</span> : null}
+              {runtime ? <span>{formatRuntime(runtime)}</span> : null}
               <span>{entry.kind === "series" ? "Série" : "Filme"}</span>
               {genres.map((g) => (
                 <span

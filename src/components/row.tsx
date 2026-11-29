@@ -29,7 +29,7 @@ export function Row({ row, priority = false }: { row: RowType; priority?: boolea
   /* CSS, not framer-motion: a row must never depend on hydration or on an
      IntersectionObserver firing to become visible */
   return (
-    <section className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row={row.title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
           {row.title}
@@ -41,6 +41,7 @@ export function Row({ row, priority = false }: { row: RowType; priority?: boolea
         )}
         <Link
           href={row.ranked ? appUrl("/new-popular") : appUrl("/browse")}
+          data-tv-explore
           className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
@@ -87,7 +88,7 @@ export function ContinueRow({
   /* CSS, not framer-motion: a row must never depend on hydration or on an
      IntersectionObserver firing to become visible */
   return (
-    <section className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] md:text-[19px]">
           {title}
@@ -300,6 +301,10 @@ export function PosterCard({
       <button
         ref={cardRef}
         type="button"
+        /* tudoTV5 (item 2): mesmo marcador do cartão do painel — o CSS
+           do modo TV dá zoom + anel duplo no foco (antes este cartão não
+           tinha marcador e o foco espacial caía nele sem destaque). */
+        data-tv-card
         onPointerEnter={scheduleOpen}
         onPointerLeave={scheduleClose}
         onPointerDown={onCardPointerDown}
@@ -381,6 +386,11 @@ export function PosterCard({
                 transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
                 onPointerEnter={keepOpen}
                 onPointerLeave={scheduleClose}
+                /* tudoTV5: mesma marcação da prévia do painel — o motor
+                   de foco nunca entra nela (data-tv-no-focus) e o CSS do
+                   modo TV nunca a deixa cobrir o cartão focado. */
+                data-tv-preview
+                data-tv-no-focus
                 style={{ left: preview.left, top: preview.top, width: preview.width }}
                 className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
               >

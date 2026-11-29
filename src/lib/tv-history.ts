@@ -31,7 +31,25 @@
  * Fora do modo TV este módulo não é instalado (o provider só instala
  * com o modo ativo) e nada aqui roda: o Voltar segue o comportamento
  * antigo (a guarda do player do tudo54 continua dona dele).
+ *
+ * tudoTV5 (item 8 — loop Voltar na home → login na TV real): a guarda
+ * e o gancho `window.__cineplusTv` agora nascem na AVALIAÇÃO do módulo
+ * (carregamento do bundle), não no efeito do provider. Antes, entre a
+ * primeira tinta (SSR) e a hidratação, não havia guarda nem gancho —
+ * um Voltar nessa janela caía no fallback goBack() do APK e pousava na
+ * entrada /login que o redirect de login deixou na pilha
+ * (window.location.href EMPURRA), e o login persistente devolvia para
+ * a home: login → home → login → home, uma entrada a mais por ciclo.
+ * Com a guarda armada no módulo e o gancho respondendo desde o
+ * carregamento do bundle, o Voltar nessa janela já é engolido (web)
+ * ou vira finish() (APK, hasLayers false) — nunca goBack para /login.
+ * O redirect de login continuar empurrando a entrada é o segundo
+ * defeito, fora deste arquivo (ver relatório): trocar por
+ * window.location.replace em src/app/login/page.tsx mata a entrada
+ * /login debaixo da home.
  */
+
+import { resolveTvMode } from "./tv-mode";
 
 export type TvLayerKind = "modal" | "detail" | "player" | "episodes" | "menu";
 
@@ -82,6 +100,52 @@ function armGuard(): void {
     guardCount += 1;
   } catch {
     /* sem histórico (iframe?): o Voltar segue o comportamento antigo */
+  }
+}
+
+/**
+ * Gancho para o APK (WebView) — as mesmas funções que o install
+ * publica, mas definidas aqui para o módulo instalá-las na avaliação
+ * (antes da hidratação). `hasLayers`/`depth` leem o array do módulo,
+ * então respondem certo mesmo antes do install.
+ */
+function installTvHook(): void {
+  try {
+    (window as unknown as { __cineplusTv?: unknown }).__cineplusTv = {
+      hasLayers: tvHistoryHasLayers,
+      depth: tvHistoryDepth,
+      /* tudoTV5 (item 8): o APK (e diagnósticos) pode perguntar se a
+         guarda está no topo — sem ela, um Voltar não tem para onde ir
+         no web e o app deve sair em vez de navegar. */
+      guardArmed: tvHistoryGuardArmed,
+    };
+  } catch {
+    /* ignore */
+  }
+}
+
+/* tudoTV5 (item 8): nasce na AVALIAÇÃO do módulo, não no efeito do
+   provider — é o que fecha a janela entre a primeira tinta (SSR, home
+   já visível e parecendo usável) e a hidratação, quando o Voltar do
+   usuário caía no goBack() do APK e pousava no /login.
+   - O gancho responde desde o carregamento do bundle: o APK lê
+     hasLayers() === false e dá finish() em vez do fallback goBack().
+   - A guarda é armada aqui quando o modo TV já se resolve no
+     carregamento (?tv=1 na URL, preferência "on" gravada, ou UA de TV
+     — a mesma resolução do provider). O install depois reaproveita
+     (armGuard é no-op com a guarda no topo).
+   - Não adota um marcador nfTv já presente no topo (pode ser resto do
+     restore do Next numa entrada que não é a guarda — tudoTV4 1c):
+     empilha uma guarda nova; o pior caso é uma guarda a mais (um
+     Voltar a mais engolido após um reload com a guarda no topo) —
+     nunca uma fuga da rota.
+   Só roda no navegador ("use client" também avalia no servidor). */
+if (typeof window !== "undefined") {
+  installTvHook();
+  try {
+    if (resolveTvMode() === "on") armGuard();
+  } catch {
+    /* detecção indisponível — o install do provider arma depois */
   }
 }
 
@@ -136,16 +200,9 @@ export function tvHistoryInstall(isEnabled: () => boolean): () => void {
   installed = true;
   window.addEventListener("popstate", onPopState);
   armGuard();
-  /* Gancho para o APK (WebView): o app nativo pode perguntar se há
-     camada aberta antes de decidir entre goBack e fechar o app. */
-  try {
-    (window as unknown as { __cineplusTv?: unknown }).__cineplusTv = {
-      hasLayers: tvHistoryHasLayers,
-      depth: tvHistoryDepth,
-    };
-  } catch {
-    /* ignore */
-  }
+  /* O gancho já nasceu na avaliação do módulo; republica aqui (mesmo
+     objeto) para o caso de algo tê-lo sobrescrito no meio do caminho. */
+  installTvHook();
   return tvHistoryUninstall;
 }
 
@@ -191,6 +248,27 @@ export function tvHistoryHasLayers(): boolean {
 
 export function tvHistoryDepth(): number {
   return layers.length;
+}
+
+/** `true` quando a entrada de guarda está no topo da pilha. */
+export function tvHistoryGuardArmed(): boolean {
+  return isGuardOnTop();
+}
+
+/**
+ * tudoTV5 (item 8): re-arma a guarda quando não há camada aberta e ela
+ * não está no topo — o caso é o Voltar do detalhe, que sai da rota com
+ * router.push (player.tsx): a entrada nova nasce sem guarda e o próximo
+ * Voltar na home cairia na rota do detalhe em vez de ser engolido. Não
+ * faz nada fora do modo TV (o getter de `enabled` só existe após o
+ * install) nem com camada aberta. O provider deve chamá-lo a cada
+ * troca de rota com o modo ativo (patch descrito no relatório —
+ * tv-mode-provider.tsx não é deste front).
+ */
+export function tvHistoryEnsureGuard(): void {
+  if (typeof window === "undefined") return;
+  if (!enabledGetter()) return;
+  if (layers.length === 0) armGuard();
 }
 
 export function tvHistoryTopKind(): TvLayerKind | null {
