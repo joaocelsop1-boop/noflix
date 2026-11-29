@@ -30,8 +30,12 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { profile, profiles, setProfile, setSearchOpen, hydrated } = useStore();
-  const { me, refresh: refreshMe } = usePanelMe();
+  const { me, loading: meLoading, refresh: refreshMe } = usePanelMe();
   const panelUser = me?.loggedIn ? me.user : null;
+  /* tudo56: "Entrar" visível só quando se SABE que está deslogado — sem
+     o loading, o botão piscaria na barra de quem está logado enquanto o
+     `me` não volta. */
+  const showLoginButton = !meLoading && !panelUser;
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
   const [scrolled, setScrolled] = useState(false);
   const [menu, setMenu] = useState<null | "profile" | "bell" | "mobile">(null);
@@ -138,6 +142,21 @@ export function Navbar() {
         </ul>
 
         <div className="ml-auto flex items-center gap-3 md:gap-5">
+          {/* tudo56: botão "Entrar" VISÍVEL na barra superior quando
+             deslogado (antes só existia dentro do menu do avatar —
+             escondido, e o visitante nem sabia onde entrar). Vermelho
+             btn-neon, igual ao botão de login. No celular some da barra
+             (não cabia junto com logo + busca + sino + avatar) e vive no
+             menu do hambúrguer. */}
+          {showLoginButton && (
+            <Link
+              href={appUrl("/login")}
+              className="hidden shrink-0 items-center rounded-full btn-neon px-4 py-2 text-[13px] font-bold whitespace-nowrap transition md:flex"
+            >
+              Entrar
+            </Link>
+          )}
+
           {/* tudo19: botão "Baixar aplicativo" VISÍVEL na barra superior
              (antes só existia no menu da conta e no rodapé — escondido,
              e ninguém adivinhava que estava ali). Fica em todas as
@@ -431,6 +450,17 @@ export function Navbar() {
             transition={{ duration: 0.18 }}
             className="border-t border-white/10 bg-[#0f1220]/98 px-4 pb-4 pt-2 shadow-2xl backdrop-blur-xl lg:hidden"
           >
+            {/* tudo56: "Entrar" no menu do hambúrguer (mobile) — no menu
+                antigo nem o link do avatar existia aqui. */}
+            {showLoginButton && (
+              <Link
+                href={appUrl("/login")}
+                onClick={() => setMenu(null)}
+                className="mb-1 flex items-center justify-center rounded-md btn-neon px-3 py-2.5 text-[15px] font-bold transition"
+              >
+                Entrar
+              </Link>
+            )}
             {links.map((link) => {
               // "Início" (href /app) só é ativo na home: pathname é "/" no
               // 1º carregamento (Traefik tira o /app) e "/app" após navegar.

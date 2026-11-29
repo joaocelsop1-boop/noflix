@@ -67,6 +67,17 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    /* tudo56: a primeira página (/) também é protegida — deslogado vai
+       para /login em vez de ver a home. SEGURO para o retorno com só
+       `nf_remember`: o checkSession chama `api.php?action=me` com os
+       cookies, e o `me` restaura a sessão pelo token lembrar-de-mim
+       (current_user → restore_remember_session, config.php) ANTES de
+       responder — o middleware nunca vê só o cookie, ele vê o `me` já
+       restaurado (loggedIn:true → passa). O validator não gira na
+       restauração de propósito, então o Set-Cookie que o middleware não
+       repassa não invalida nada. PHP fora continua fail-open
+       (loggedIn null → passa, e a home mostra o erro com retry). */
+    "/",
     "/browse/:path*",
     /* tudo27 (item 4): /search agora existe — sem isto, um visitante
        abria a busca sem login e só via resultado vazio. */

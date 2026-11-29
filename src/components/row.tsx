@@ -153,16 +153,71 @@ export function PosterCard({
     };
   }, []);
 
+  /* tudo56 (B1+B2): fecha a prévia na hora — sem o delay de 160 ms do
+     pointerLeave. A prévia é `fixed` com coordenadas calculadas uma só
+     vez, então qualquer rolagem a deixa parada na viewport por cima de
+     quem estiver lá (o herói). O listener vive só enquanto a prévia
+     está aberta (efeito abaixo) e é removido no cleanup. */
+  const closePreviewNow = useCallback(() => {
+    if (showTimer.current) window.clearTimeout(showTimer.current);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    setHovered(false);
+  }, []);
+
+  useEffect(() => {
+    if (!hovered) return;
+    const onViewportChange = () => closePreviewNow();
+    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
+    window.addEventListener("resize", onViewportChange);
+    /* B2: o card de origem saiu da viewport sem rolagem da janela
+       (ex.: a fileira rolou na horizontal, layout mudou) — o
+       IntersectionObserver pega o caso que o scroll não pega. */
+    let observer: IntersectionObserver | null = null;
+    const el = cardRef.current;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => !entry.isIntersecting)) closePreviewNow();
+        },
+        { threshold: 0 },
+      );
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("scroll", onViewportChange, { capture: true });
+      window.removeEventListener("resize", onViewportChange);
+      observer?.disconnect();
+    };
+  }, [hovered, closePreviewNow]);
+
   const openPreview = useCallback(() => {
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const width = Math.min(Math.max(rect.width * 1.75, 300), 360);
+    const width = Math.min(Math.max(rect.width * 1.75, 300), 360, window.innerWidth - 24);
     const height = width * 1.18;
     const centered = rect.left + rect.width / 2 - width / 2;
     const left = Math.min(Math.max(centered, 12), window.innerWidth - width - 12);
-    const above = rect.top > height + 24;
-    const top = above ? rect.top - height + 18 : rect.bottom - 12;
+    /* tudo56 (B3): nunca cobrir o herói. O herói tem 80–88svh, então a
+       primeira fileira nasce logo abaixo dele: a prévia acima do card
+       (regra antiga: `rect.top > height + 24`) caía com o topo dentro
+       do herói, por cima da sinopse e do "Assistir Agora". Regra nova:
+       só vai para cima quando há folga real acima do card NA viewport
+       (descontando a navbar) E o card não é da primeira fileira — a
+       primeira fileira é identificada pela posição no documento
+       (herói ≈ 0,88 × viewport + cabeçalho da fileira), que não muda
+       com a rolagem. Nos demais casos vai para baixo do card. O clamp
+       vertical final garante a prévia inteira dentro da viewport
+       (antes não havia clamp vertical: abaixo do último card ela
+       estourava a borda inferior). */
+    const NAV_CLEARANCE = 76;
+    const docTop = rect.top + window.scrollY;
+    const firstRow = docTop < window.innerHeight + 120;
+    const above = !firstRow && rect.top - height - 12 >= NAV_CLEARANCE;
+    const top = Math.min(
+      Math.max(above ? rect.top - height + 18 : rect.bottom - 12, 12),
+      Math.max(window.innerHeight - height - 12, 12),
+    );
     setPreview({ left, top, width });
     setHovered(true);
   }, []);
@@ -337,15 +392,25 @@ export function PosterCard({
                   }}
                   className="relative block aspect-video w-full overflow-hidden text-left"
                 >
-                  <span className="absolute inset-0 scale-125 opacity-70 blur-md">
-                    <Artwork slug={title.slug} name={title.name} accent={title.accent} sizes="360px" />
+                  {/* tudo56 (B4): arte NÍTIDA — o backdrop real do título, sem
+                      blur e sem scale. Antes era o pôster ampliado 125% e
+                      desfocado de propósito, que com imagem lenta/falha
+                      virava um borrão bege sem capa nítida. O Artwork já
+                      tem fallback próprio (gradiente sólido com o nome)
+                      quando nenhuma fonte resolve — nada de borrão. O
+                      gradiente inferior é só para o texto continuar legível
+                      sobre a imagem. */}
+                  <span className="absolute inset-0">
+                    <Artwork
+                      slug={title.slug}
+                      name={title.name}
+                      kind="backdrop"
+                      tmdbId={title.tmdbId}
+                      accent={title.accent}
+                      sizes="360px"
+                    />
                   </span>
-                  <span
-                    className="absolute inset-0"
-                    style={{
-                      background: `radial-gradient(120% 100% at 50% 0%, ${title.accent}44, #0b0b0b 85%)`,
-                    }}
-                  />
+                  <span className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/25 to-transparent" />
                   <span className="relative flex h-full w-full items-end p-3">
                     <span className="block">
                       <span className="block font-display text-[19px] leading-tight tracking-wide text-white">

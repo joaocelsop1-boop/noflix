@@ -1,117 +1,37 @@
 "use client";
 
-import { Billboard } from "@/components/billboard";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Footer } from "@/components/footer";
 import { Navbar } from "@/components/navbar";
-import { AudienceShelves } from "@/components/audience-shelves";
-import { LazySection } from "@/components/lazy-section";
-import { PersonalRows } from "@/components/personal-rows";
-import { Row, ContinueRow } from "@/components/row";
-import { useStore, type WatchProgress } from "@/components/store";
-import { dynamicRows, rows } from "@/data/rows";
-import { getTitle, visibleFor } from "@/lib/catalog";
-import { useEffect, useMemo, useState } from "react";
 import {
   PanelHome,
   fetchPanelHomeBase,
   fetchPanelHomeTop10,
   type PanelHomeData,
 } from "@/components/panel-home";
+import { fetchPanelMe } from "@/lib/panel";
+import { appUrl } from "@/lib/paths";
 
 /**
- * Início com o catálogo curado (TMDB) — usada quando o usuário não está
- * logado ou o painel não tem filmes/séries. Quando o painel tem conteúdo,
- * a Início mostra SÓ o painel (ver PanelHome).
+ * tudo56 (parte 1): a primeira página é SÓ o painel — a TmdbHome (catálogo
+ * curado estático embutido, com títulos não lançados e % Match inventada)
+ * NUNCA mais renderiza aqui. Quem não está logado vai para /login (a
+ * página de login já é real, com capas do painel); quem está logado mas o
+ * painel falha vê erro com retry, nunca catálogo de demonstração.
  *
- * tudo27 (item 8): as fileiras daqui ("Escolhas para você", "Infantil e
- * Família", "Em alta", "Top 10", "Originais CinePlus") são DIFERENTES das
- * da home logada DE PROPÓSITO — não é bug. O visitante não tem painel nem
- * conta: não há catálogo dele para mostrar, então ele vê o catálogo curado
- * de demonstração. Alinhar as duas seria mostrar ao visitante o painel de
- * outro usuário, ou esconder do assinante os 31 mil títulos do servidor
- * dele. Não mexer.
+ * Decisão de modo:
+ *   • logado + data → "panel" (PanelHome, como antes);
+ *   • logado sem data → "panel-error" (erro real + retry + "Entrar
+ *     novamente");
+ *   • não logado → /login (redirect), EXCETO se o backend nem responde
+ *     — aí é "panel-error" com retry, porque pode ser só o PHP fora
+ *     (não se assume logout).
  */
-function TmdbHome() {
-  const { myList, profile, progress } = useStore();
-
-  /* Continue Watching is built from real playback telemetry only — nothing is
-     invented, so a row can never claim you watched something you didn't. */
-  const continueSlugs = useMemo(() => {
-    return (Object.entries(progress) as Array<[string, WatchProgress]>)
-      .filter(([slug, p]) => {
-        if (!p || typeof p.percent !== "number") return false;
-        if (p.percent <= 0.015 || p.percent >= 0.97) return false;
-        return Boolean(getTitle(slug));
-      })
-      .sort((a, b) => (b[1].updated ?? 0) - (a[1].updated ?? 0))
-      .map(([slug]) => slug)
-      .slice(0, 14);
-  }, [progress]);
-
-  const kids = Boolean(profile?.kids);
-  const { settings } = useStore();
-  const keepKidsSafe = useMemo(
-    () => (slugs: string[]) =>
-      kids || profile?.maturity !== "all" || settings.hideMature
-        ? slugs.filter((slug) => {
-            const title = getTitle(slug);
-            return Boolean(title && visibleFor(title, profile, settings.hideMature));
-          })
-        : slugs,
-    [kids, profile, settings.hideMature],
-  );
-
-  const shelves = useMemo(() => {
-    const all = [...rows, ...dynamicRows];
-    if (!kids) return all;
-    return all
-      .map((row) => ({ ...row, slugs: keepKidsSafe(row.slugs) }))
-      .filter((row) => row.slugs.length >= 3);
-  }, [kids, keepKidsSafe]);
-
-  return (
-    <>
-      <Navbar />
-      <main>
-        <Billboard />
-
-        <div className="relative z-10 pb-20">
-          <ContinueRow slugs={keepKidsSafe(continueSlugs)} />
-
-          {myList.length > 0 && (
-            <ContinueRow
-              slugs={myList.slice(0, 12)}
-              title="Minha Lista"
-              hint={`${myList.length} ${myList.length === 1 ? "título salvo" : "títulos salvos"}`}
-              showProgress={false}
-            />
-          )}
-
-          <PersonalRows />
-
-          {/* kids/family, R-rated, and the 18+ shelf for All-maturity profiles */}
-          <LazySection minHeight={320} rootMargin="900px">
-            <AudienceShelves />
-          </LazySection>
-
-          {shelves.map((row, i) =>
-            i < 3 ? (
-              <Row key={row.id} row={row} priority={i < 2} />
-            ) : (
-              <LazySection key={row.id} minHeight={300}>
-                <Row row={row} />
-              </LazySection>
-            ),
-          )}
-        </div>
-      </main>
-      <Footer />
-    </>
-  );
-}
-
 export function HomePage() {
-  const [mode, setMode] = useState<"checking" | "panel" | "tmdb" | "panel-error">("checking");
+  const router = useRouter();
+  const [mode, setMode] = useState<"checking" | "panel" | "panel-error">("checking");
   const [panelData, setPanelData] = useState<PanelHomeData | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -122,7 +42,7 @@ export function HomePage() {
   useEffect(() => {
     let alive = true;
     setMode("checking");
-    void fetchPanelHomeBase().then(({ loggedIn, data }) => {
+    void fetchPanelHomeBase().then(async ({ loggedIn, data }) => {
       if (!alive) return;
       if (data) {
         setPanelData(data);
@@ -138,13 +58,31 @@ export function HomePage() {
            cair para o TMDB silenciosamente */
         setMode("panel-error");
       } else {
-        setMode("tmdb");
+        /* tudo56: fetchPanelHomeBase colapsa "deslogado" e "backend fora"
+           no mesmo { loggedIn: false, data: null } — e os dois cookies de
+           sessão (PHPSESSID e nf_remember) são HttpOnly (config.php:15 e
+           remember_cookie_options), então o JS não os vê em
+           document.cookie. A distinção é o próprio `me`: se o PHP
+           responde loggedIn:false, o usuário está mesmo deslogado e vai
+           para o login (com ?session=ended quando outro aparelho o
+           expulsou, igual ao middleware); se o `me` nem responde (null),
+           o backend pode estar fora — mostra o erro com retry em vez de
+           assumir logout e jogar no login à toa. */
+        const me = await fetchPanelMe();
+        if (!alive) return;
+        if (me && !me.loggedIn) {
+          router.replace(appUrl(me.sessionEnded ? "/login?session=ended" : "/login"));
+        } else {
+          /* me null = backend fora (ou a sessão voltou entre as duas
+             chamadas — o retry cobre); nunca assume deslogado aqui. */
+          setMode("panel-error");
+        }
       }
     });
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [attempt, router]);
 
   if (mode === "panel" && panelData) {
     return <PanelHome data={panelData} />;
@@ -191,33 +129,40 @@ export function HomePage() {
     );
   }
 
-  if (mode === "panel-error") {
-    return (
-      <>
-        <Navbar />
-        <main className="grid min-h-[70vh] place-items-center px-6">
-          <div className="max-w-md text-center">
-            <p className="text-[15px] font-semibold text-white">
-              Não foi possível carregar o catálogo do seu servidor
-            </p>
-            <p className="mt-2 text-[13px] leading-relaxed text-white/55">
-              O painel não respondeu agora. Confira sua conexão e tente
-              novamente — seus filmes e séries aparecem aqui quando o painel
-              voltar.
-            </p>
+  /* panel-error: logado sem painel, ou backend fora do ar. Erro real com
+     retry — e o caminho de volta ao login, para quem prefere entrar de
+     novo em vez de esperar o painel voltar. Nunca TmdbHome. */
+  return (
+    <>
+      <Navbar />
+      <main className="grid min-h-[70vh] place-items-center px-6">
+        <div className="max-w-md text-center">
+          <p className="text-[15px] font-semibold text-white">
+            Não foi possível carregar o catálogo do seu servidor
+          </p>
+          <p className="mt-2 text-[13px] leading-relaxed text-white/55">
+            O painel não respondeu agora. Confira sua conexão e tente
+            novamente — seus filmes e séries aparecem aqui quando o painel
+            voltar.
+          </p>
+          <div className="mt-5 flex flex-col items-center gap-3">
             <button
               type="button"
               onClick={() => setAttempt((n) => n + 1)}
-              className="mt-5 rounded-md bg-white px-5 py-2.5 text-[13.5px] font-semibold text-black transition hover:bg-white/85"
+              className="rounded-md bg-white px-5 py-2.5 text-[13.5px] font-semibold text-black transition hover:bg-white/85"
             >
               Tentar novamente
             </button>
+            <Link
+              href={appUrl("/login")}
+              className="text-[13px] text-white/60 underline-offset-2 transition hover:text-white hover:underline"
+            >
+              Entrar novamente
+            </Link>
           </div>
-        </main>
-        <Footer />
-      </>
-    );
-  }
-
-  return <TmdbHome />;
+        </div>
+      </main>
+      <Footer />
+    </>
+  );
 }
