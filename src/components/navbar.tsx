@@ -32,15 +32,6 @@ export function Navbar() {
      `me` não volta. */
   const showLoginButton = !meLoading && !panelUser;
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
-  /* tudo58 (QR suporte TV): link de ajuda SÓ com o WhatsApp do admin
-     (mesma fonte do QR do login — me.support.whatsapp, só trim, sem
-     reformatar). Sem número, não há entrada no menu (fail-closed).
-     O ?text= é o mesmo do QR, para o cliente já chegar com a mensagem
-     pronta. Nunca há número fixo, fallback ou padrão aqui. */
-  const waNumber = (me?.support?.whatsapp ?? "").trim();
-  const waHelpUrl = waNumber
-    ? `https://wa.me/${waNumber}?text=${encodeURIComponent("Olá, preciso de ajuda com o CinePlus na TV")}`
-    : null;
   const [scrolled, setScrolled] = useState(false);
   const [menu, setMenu] = useState<null | "profile" | "bell" | "mobile">(null);
   /** novidades do painel (sino): os 3 primeiros filmes do servidor */
@@ -249,7 +240,7 @@ export function Navbar() {
             <AnimatePresence>
               {menu === "bell" && (
                 <motion.div
-                  initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                  initial={{ opacity: 1, y: 0, scale: 1 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
@@ -340,7 +331,7 @@ export function Navbar() {
             <AnimatePresence>
               {menu === "profile" && (
                 <motion.div
-                  initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                  initial={{ opacity: 1, y: 0, scale: 1 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
@@ -488,31 +479,34 @@ export function Navbar() {
                       Baixar aplicativo
                     </a>
                     {support && (
-                      <a
-                        href={support}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => setMenu(null)}
-                        className="block px-4 py-2 text-white/90 transition hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenu(null);
+                          window.dispatchEvent(new CustomEvent("nf:open-support"));
+                        }}
+                        className="block w-full px-4 py-2 text-left text-white/90 transition hover:underline"
                       >
                         Suporte
-                      </a>
+                      </button>
                     )}
                     {/* tudo58 (QR suporte TV): "Ajuda / Suporte" SÓ no
-                        modo TV (tvEnabled) e só com número no admin —
-                        abre o mesmo wa.me do QR no navegador do sistema.
-                        Elemento focável normal (<a>): alcançável pelas
-                        setas do controle como qualquer item do menu. */}
-                    {tvEnabled && waHelpUrl && (
-                      <a
-                        href={waHelpUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => setMenu(null)}
-                        className="block px-4 py-2 text-white/90 transition hover:underline"
+                        modo TV (tvEnabled) e só com contato no admin —
+                        abre o painel de suporte com o QR (tudoMineTV5),
+                        não mais o wa.me direto. Elemento focável normal
+                        (<button>): alcançável pelas setas do controle
+                        como qualquer item do menu. */}
+                    {tvEnabled && support && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenu(null);
+                          window.dispatchEvent(new CustomEvent("nf:open-support"));
+                        }}
+                        className="block w-full px-4 py-2 text-left text-white/90 transition hover:underline"
                       >
                         Ajuda / Suporte
-                      </a>
+                      </button>
                     )}
                   </div>
                 </motion.div>
@@ -528,7 +522,7 @@ export function Navbar() {
       <AnimatePresence>
         {menu === "mobile" && (
           <motion.div
-            initial={{ opacity: 0, y: -8 }}
+            initial={{ opacity: 1, y: 0 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18 }}
@@ -579,15 +573,16 @@ export function Navbar() {
               Baixar aplicativo
             </a>
             {support && (
-              <a
-                href={support}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setMenu(null)}
-                className="mt-1 block rounded-md px-2 py-2.5 text-[15px] text-white/85 transition hover:bg-white/5"
+              <button
+                type="button"
+                onClick={() => {
+                  setMenu(null);
+                  window.dispatchEvent(new CustomEvent("nf:open-support"));
+                }}
+                className="mt-1 block w-full rounded-md px-2 py-2.5 text-left text-[15px] text-white/85 transition hover:bg-white/5"
               >
                 Suporte
-              </a>
+              </button>
             )}
           </motion.div>
         )}

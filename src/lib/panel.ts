@@ -196,7 +196,10 @@ async function readJson<T>(res: Response): Promise<T | null> {
 
 export async function fetchPanelMe(): Promise<PanelMe | null> {
   try {
-    const res = await fetch(apiUrl("/api/panel/me"), { cache: "no-store" });
+    const res = await fetch(apiUrl("/api/panel/me"), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!res.ok) return null;
     const data = await readJson<PanelMe & { report_broken?: boolean }>(res);
     if (!data) return null;

@@ -36,6 +36,48 @@ const MIN_RELOAD_GAP_MS = 2000;
 const DELIVERY_WINDOW_MS = 600;
 const CHECK_EVERY_MS = 2000;
 
+function bumpCount(key: "pointerdown" | "click" | "reactClick") {
+  try {
+    const raw = window.sessionStorage.getItem("nf-event-counts") ?? "{}";
+    const counts = JSON.parse(raw) as Record<string, number>;
+    counts[key] = (counts[key] ?? 0) + 1;
+    window.sessionStorage.setItem("nf-event-counts", JSON.stringify(counts));
+  } catch {
+    /* sem contagem, o diagnóstico continua */
+  }
+}
+
+function describeElementAt(x: number, y: number): string {
+  try {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    if (!el) return "nada (ponto fora da página)";
+    const tag = el.tagName.toLowerCase();
+    const cls = typeof el.className === "string" ? el.className.slice(0, 60) : "";
+    const text = (el.textContent ?? "").trim().slice(0, 40);
+    return [tag, cls ? `cls=${cls}` : "", text ? `"${text}"` : ""].filter(Boolean).join(" ");
+  } catch {
+    return "—";
+  }
+}
+
+function recordTap(type: string, event: { clientX: number; clientY: number }, target: Element) {
+  try {
+    window.sessionStorage.setItem(
+      "nf-last-tap",
+      JSON.stringify({
+        type,
+        at: new Date().toISOString().slice(11, 19),
+        target: describeTarget(target),
+        x: event.clientX,
+        y: event.clientY,
+        under: describeElementAt(event.clientX, event.clientY),
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
 function describeTarget(el: Element): string {
   const tag = el.tagName.toLowerCase();
   const text = (el.textContent ?? "").trim().slice(0, 60);
@@ -55,9 +97,22 @@ export function InteractionWatchdog({ children }: { children: ReactNode }) {
       if (event.button !== 0) return;
       const target = (event.target as Element | null)?.closest?.(INTERACTIVE_SELECTOR) as Element | null;
       if (!target) return;
+      bumpCount("pointerdown");
+      recordTap("pointerdown", event, target);
       pendingRef.current = { at: Date.now(), target, href: window.location.href };
     };
     window.addEventListener("pointerdown", onPointerDown, true);
+    const onNativeClick = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const target = (event.target as Element | null)?.closest?.(INTERACTIVE_SELECTOR) as Element | null;
+      if (!target) return;
+      bumpCount("click");
+      recordTap("click", event, target);
+      // Só arma se não houve pointerdown recente para o mesmo alvo: o clique
+      // sintético (sem pointerdown) também precisa ser diagnosticado.
+      pendingRef.current = { at: Date.now(), target, href: window.location.href };
+    };
+    window.addEventListener("click", onNativeClick, true);
     const timer = window.setInterval(() => {
       const pending = pendingRef.current;
       if (!pending) return;
@@ -106,6 +161,7 @@ export function InteractionWatchdog({ children }: { children: ReactNode }) {
     }, CHECK_EVERY_MS);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("click", onNativeClick, true);
       window.clearInterval(timer);
     };
   }, []);
@@ -114,6 +170,7 @@ export function InteractionWatchdog({ children }: { children: ReactNode }) {
     <div
       style={{ display: "contents" }}
       onClickCapture={() => {
+        bumpCount("reactClick");
         lastReactClickRef.current = Date.now();
       }}
     >

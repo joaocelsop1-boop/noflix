@@ -9,6 +9,7 @@ import { SoundNotice } from "@/components/sound-notice";
 import { CloudSync } from "@/components/cloud-sync";
 import { InteractionWatchdog } from "@/components/interaction-watchdog";
 import { SessionWatchdog } from "@/components/session-watchdog";
+import { NfDiagnostics } from "@/components/nf-diagnostics";
 import { useStore } from "@/components/store";
 import { ChatIcon, CloseIcon } from "@/components/icons";
 import { supportOptions } from "@/lib/support";
@@ -49,6 +50,18 @@ function SupportFloat() {
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     if (hidden) setMenuOpen(false);
+  }, [hidden]);
+  /* tudoMineTV5: "Suporte" do menu da conta e da lateral abre ESTE painel
+     (com o QR) em vez de um link direto — navbar/sidebar disparam o
+     evento nf:open-support. O listener vive aqui porque é este componente
+     que guarda o estado do menu. */
+  useEffect(() => {
+    const open = () => {
+      if (hidden) return;
+      setMenuOpen(true);
+    };
+    window.addEventListener("nf:open-support", open);
+    return () => window.removeEventListener("nf:open-support", open);
   }, [hidden]);
   if (hidden) return null;
   return (
@@ -95,9 +108,10 @@ function SupportFloat() {
         aria-label={menuOpen ? "Fechar menu de suporte" : "Falar com o suporte"}
         aria-expanded={menuOpen}
         title="Falar com o suporte"
-        className="fixed bottom-4 right-4 z-[130] grid h-12 w-12 place-items-center rounded-full bg-[#e50914] text-white shadow-2xl transition-transform hover:scale-105 md:bottom-5 md:right-5 md:h-14 md:w-14"
+        className="fixed bottom-4 right-4 z-[130] flex h-12 items-center gap-2 rounded-full bg-[#e50914] px-4 text-[14px] font-bold text-white shadow-2xl transition-transform hover:scale-105 md:bottom-5 md:right-5 md:h-14 md:px-5"
       >
         {menuOpen ? <CloseIcon width={24} height={24} /> : <ChatIcon width={26} height={26} />}
+        <span>Suporte</span>
       </button>
     </>
   );
@@ -122,6 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <SoundNotice />
       <TitleModal />
       <SearchOverlay />
+      <NfDiagnostics />
 
       <div className="pointer-events-none fixed bottom-6 left-1/2 z-[120] flex -translate-x-1/2 flex-col items-center gap-2">
         <AnimatePresence>

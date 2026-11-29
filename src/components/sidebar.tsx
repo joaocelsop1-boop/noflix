@@ -118,14 +118,13 @@ export function Sidebar() {
           Configurações
         </Link>
         {support && (
-          <a
-            href={support}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="block rounded-md px-3 py-2 text-[14px] text-white/75 transition hover:bg-white/5 hover:text-white"
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("nf:open-support"))}
+            className="block w-full rounded-md px-3 py-2 text-left text-[14px] text-white/75 transition hover:bg-white/5 hover:text-white"
           >
             Suporte
-          </a>
+          </button>
         )}
         {panelUser && (
           <button
