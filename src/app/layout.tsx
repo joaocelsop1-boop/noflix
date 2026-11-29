@@ -163,10 +163,29 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             auto-reload.ts — até 5 por sessão, com 2s entre eles, e nunca
             entra em loop). tudo28: o flag único do tudo27 não bastava —
             depois de um deploy, vários chunks podem falhar na mesma
-            sessão, um por rota navegada. */}
+            sessão, um por rota navegada.
+            tudoMineTV3 (P1): sonda de hidratação — o bug "UI morta após
+            sessão encerrada + novo login" (29/11, celular, junior) não
+            tem causa reproduzível no código: a derrubada da sessão é
+            intencional (limite de telas), a flag sessionEnded é
+            por-request, o login dá reload completo e nenhum overlay/
+            interceptor/estado persistido pode matar os cliques com o
+            React vivo. A hipótese restante é falha de hidratação/
+            montagem do React naquele carregamento (ou falha de entrega
+            de clique da sessão de teste — o mesmo sintoma apareceu na
+            sessão emulada das 18:49 sem nenhuma mudança de estado).
+            Esta sonda fecha o buraco: o BootKiller marca
+            window.__nfHydrated=true assim que um efeito do React roda
+            (só acontece após hidratação bem-sucedida); se 8s depois
+            do load a flag ainda não estiver marcada (aba visível,
+            documento completo), grava o diagnóstico em
+            sessionStorage 'nf-last-error' e recarrega com o mesmo
+            orçamento do reload de chunk (até 5 por sessão, 2s entre
+            eles — nunca entra em loop). Uma UI morta por hidratação
+            travada passa a se recuperar sozinha em vez de ficar muda. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var F='nf-chunk-reload-done';function bad(m){m=(m||'').toLowerCase();return m.indexOf('loading chunk')>-1||m.indexOf('chunkloaderror')>-1||m.indexOf('failed to fetch dynamically imported module')>-1||m.indexOf('importing a module script failed')>-1||m.indexOf('unable to load')>-1||m.indexOf('load failed')>-1;}function once(){try{var n=Number(sessionStorage.getItem('nf-chunk-reload-count')||'0')||0;var at=Number(sessionStorage.getItem('nf-chunk-reload-at')||'0')||0;var now=Date.now();if(n>=5||now-at<2000)return;sessionStorage.setItem('nf-chunk-reload-count',String(n+1));sessionStorage.setItem('nf-chunk-reload-at',String(now));sessionStorage.setItem(F,'1');}catch(e){return;}window.location.reload();}window.addEventListener('error',function(e){var t=e.target;if((t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))||bad(e.message||''))once();},true);window.addEventListener('unhandledrejection',function(e){var r=e.reason;var m=typeof r==='string'?r:(r&&r.message)||'';if(bad(m))once();});}catch(e){}})();`,
+            __html: `(function(){try{var F='nf-chunk-reload-done';function bad(m){m=(m||'').toLowerCase();return m.indexOf('loading chunk')>-1||m.indexOf('chunkloaderror')>-1||m.indexOf('failed to fetch dynamically imported module')>-1||m.indexOf('importing a module script failed')>-1||m.indexOf('unable to load')>-1||m.indexOf('load failed')>-1;}function once(){try{var n=Number(sessionStorage.getItem('nf-chunk-reload-count')||'0')||0;var at=Number(sessionStorage.getItem('nf-chunk-reload-at')||'0')||0;var now=Date.now();if(n>=5||now-at<2000)return;sessionStorage.setItem('nf-chunk-reload-count',String(n+1));sessionStorage.setItem('nf-chunk-reload-at',String(now));sessionStorage.setItem(F,'1');}catch(e){return;}window.location.reload();}window.addEventListener('error',function(e){var t=e.target;if((t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))||bad(e.message||''))once();},true);window.addEventListener('unhandledrejection',function(e){var r=e.reason;var m=typeof r==='string'?r:(r&&r.message)||'';if(bad(m))once();});window.addEventListener('load',function(){setTimeout(function(){try{if(window.__nfHydrated)return;if(document.visibilityState!=='visible')return;if(document.readyState!=='complete')return;try{sessionStorage.setItem('nf-last-error',JSON.stringify({message:'tudoMineTV3: hidratação não completou em 8s após o load — React não montou, UI pode estar sem resposta',url:location.href,at:new Date().toISOString(),ua:navigator.userAgent}));}catch(e){}once();}catch(e){}},8000);});}catch(e){}})();`,
           }}
         />
         <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="" />

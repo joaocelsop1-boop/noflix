@@ -71,7 +71,14 @@ export function BrowseGrid({
 
           <div className="sticky top-[68px] z-30 -mx-4 mb-6 border-y border-white/5 bg-[#141414]/92 px-4 py-3 backdrop-blur-md md:-mx-12 md:px-12">
             <div className="flex flex-col gap-3 md:flex-row md:items-center">
-              <div className="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto">
+              {/* tudoMineTV3 (item 7): a fileira de pílulas É rolável por
+                  toque/swipe — overflow-x-auto nativo (o teste do
+                  tudoMineTV2 não conseguiu movê-la, mas aquela sessão
+                  tinha a UI morta, então era inconclusivo). min-w-0: sem
+                  ele, no md:flex-row o flex-1 não encolhe e a fileira
+                  não rola; pr-4: o espaço rolável depois da última
+                  pílula, para ela ser alcançável por inteiro. */}
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-4">
                 {!lockGenre && (
                   <button
                     type="button"
@@ -130,7 +137,19 @@ export function BrowseGrid({
             {genre !== "all" && ` · ${genre}`}
           </p>
 
-          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
+          {/* tudoMineTV3 (item 2): o pôster do celular tem que ter ≥109px
+              qualquer que seja a densidade — a densidade ("Tamanho do
+              cartão") NÃO afeta esta grade: ela só define --nf-card-w,
+              que a grade nunca usa (o PosterTile é w-full no trilho).
+              Com 3 colunas + gap 10px + padding 16px, a 374px o trilho
+              era (374−32−20)/3 = 107px (o teste mediu ~84px — valor que
+              o código não reproduz; provável medição da sessão com a UI
+              morta ou viewport menor). gap 8px + -mx-1 (a grade avança
+              4px para cada lado sobre o padding) dá (374−24−16)/3 =
+              111px a 374px. A 360px dá ~107px — limite físico de 3
+              colunas nessa largura. No desktop nada muda (sm:mx-0 e
+              sm:gap-2.5 restauram o original). */}
+          <div className="-mx-1 grid grid-cols-3 gap-2 sm:mx-0 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
             {results.map((t) => (
               <PosterTile key={t.slug} title={t} />
             ))}

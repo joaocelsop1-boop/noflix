@@ -364,10 +364,22 @@ export function PosterCard({
       </div>
 
       {/* legenda visível abaixo do pôster (estilo Pobreflix): título + ★ nota + ano
-          tudoMineTV2: 2 linhas no celular (antes line-clamp-1 cortava com
-          "…"); no desktop continua 1 linha. */}
+          tudoMineTV3 (item 5): 3 linhas + degrau de tamanho no celular —
+          mesma regra do captionTitleClass em panel-home.tsx (duplicada
+          aqui porque row.tsx não pode importar de panel-home — import
+          circular). No desktop continua 1 linha. */}
       <div className={cn("mt-1.5", rank ? "ml-[48px] md:ml-[62px]" : "")}>
-        <p className="line-clamp-2 px-0.5 text-[15px] font-bold text-white/90 md:line-clamp-1">{title.name}</p>
+        <p
+          className={
+            title.name.length > 45
+              ? "line-clamp-3 px-0.5 text-[13px] font-bold text-white/90 md:line-clamp-1 md:text-[15px]"
+              : title.name.length > 30
+                ? "line-clamp-3 px-0.5 text-[14px] font-bold text-white/90 md:line-clamp-1 md:text-[15px]"
+                : "line-clamp-3 px-0.5 text-[15px] font-bold text-white/90 md:line-clamp-1"
+          }
+        >
+          {title.name}
+        </p>
         <p className="flex items-center gap-1.5 px-0.5 text-[12px] text-white/50">
           {title.rating > 0 && (
             <span className="font-semibold text-[#f5c518]">★ {title.rating.toFixed(1)}</span>

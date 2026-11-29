@@ -739,3 +739,18 @@ html.tv-mode .support-qr { display: none !important; }
     --nf-card-w: clamp(120px, calc((100vw - 96px) / 2), 240px);
   }
 }
+
+/* tudoMineTV3 (item 4 — peek do Top 10): a célula do Top 10 é padding
+   16px + numeral 64px − margem 16px + pôster --nf-card-w. Com o pôster
+   do celular (139px a 374px), a célula tem 203px e o próximo pôster
+   aparece ~59px — mais que o peek de 48px do resto. Para o peek valer
+   48px POR CONSTRUÇÃO também no Top 10, o pôster dele no celular é
+   100vw − 224px (150px a 374px): célula 214px, próximo pôster começa
+   em 294px, visíveis 342 − 294 = 48px. A regra vem DEPOIS do clamp do
+   celular e tem especificidade maior (.row-shell.nf-top10), então vence
+   a densidade e o modo TV no celular. No desktop nada muda. */
+@media (max-width: 767px) {
+  .row-shell.nf-top10 {
+    --nf-card-w: min(240px, calc(100vw - 224px));
+  }
+}

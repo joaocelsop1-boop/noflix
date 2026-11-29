@@ -108,6 +108,36 @@ function heroTitleSizeClass(name: string): string {
 }
 
 /**
+ * tudoMineTV3 (item 5): títulos longos de cartão cortavam no meio da
+ * palavra com "…" mesmo com line-clamp-2 ("Detetive Conan: O Pentagrama
+ * de Milhões de D…"). O line-clamp corta na borda da linha; com 2 linhas
+ * e 15px, um título longo enche as 2 linhas e a última palavra é cortada
+ * no meio. No celular agora são 3 linhas + degrau de tamanho (mesmo
+ * padrão do heroTitleSizeClass): >45 caracteres dois degraus abaixo,
+ * 31–45 um degrau abaixo. No desktop nada muda (1 linha com "…").
+ * Ressalva honesta: não há garantia absoluta contra corte no meio da
+ * palavra — é o comportamento do line-clamp quando o texto enche
+ * exatamente a última linha — mas com 3 linhas + fonte menor, os títulos
+ * reais do catálogo cabem.
+ */
+function captionTitleClass(name: string): string {
+  if (name.length > 45)
+    return "line-clamp-3 text-[13px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate md:text-[15px]";
+  if (name.length > 30)
+    return "line-clamp-3 text-[14px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate md:text-[15px]";
+  return "line-clamp-3 text-[15px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate";
+}
+
+/** Mesma regra do captionTitleClass, com base 14px (Continuar assistindo). */
+function continueTitleClass(name: string): string {
+  if (name.length > 45)
+    return "line-clamp-3 text-[12px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate md:text-[14px]";
+  if (name.length > 30)
+    return "line-clamp-3 text-[13px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate md:text-[14px]";
+  return "line-clamp-3 text-[14px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate";
+}
+
+/**
  * tudoMineTV2: pôster vertical do destaque à direita do título do herói,
  * igual ao MineTV (~237×355px, só em telas ≥1280px). É um filho direto
  * da <section> do herói (fora do bloco de texto, que tem teto e
@@ -720,10 +750,9 @@ export function PanelPosterCard({
       </button>
       {showCaption && (
         <div className="mt-2 min-w-0 px-0.5">
-          {/* tudoMineTV2: título em até 2 linhas no celular (antes era 1
-              linha com "…" — "Academia Sobrenatural: Nasc…" perdia
-              palavra); no desktop continua 1 linha com "…". */}
-          <p className="line-clamp-2 text-[15px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">
+          {/* tudoMineTV3 (item 5): 3 linhas + degrau de tamanho no celular
+              — ver captionTitleClass. */}
+          <p className={captionTitleClass(displayName)}>
             {displayName}
           </p>
           <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
@@ -878,8 +907,8 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
   const year = entry.year ?? meta?.year;
   return (
     <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,240px)] min-w-0 px-0.5 md:ml-[86px]">
-      {/* tudoMineTV2: 2 linhas no celular, 1 linha no desktop — ver PanelPosterCard. */}
-      <p className="line-clamp-2 text-[15px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">
+      {/* tudoMineTV3 (item 5): 3 linhas + degrau de tamanho no celular — ver captionTitleClass. */}
+      <p className={captionTitleClass(displayName)}>
         {displayName}
       </p>
       <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
@@ -959,8 +988,12 @@ function PanelTop10Row({
   entries: CatalogueEntry[];
 }) {
   if (entries.length === 0) return null;
+  /* tudoMineTV3 (item 4): nf-top10 — o pôster do Top 10 tem largura
+     própria no celular (ver globals.css): com o --nf-card-w do celular
+     o próximo pôster aparecia ~59px; com 100vw − 224px o peek passa a
+     ser 48px por construção. */
   return (
-    <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
+    <section data-tv-row={title} className="row-shell nf-top10 nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
         <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
           {title}
@@ -1072,8 +1105,12 @@ function PanelContinueCard({
     }
     go();
   };
+  /* tudoMineTV3 (item 4): o cartão paisagem era fixo em 292px em qualquer
+     largura — a 374px sobravam 34px de peek (2 inteiros + pontinha).
+     min(292px, 100vw − 96px) = 278px a 374px → peek de 48px por
+     construção (16px padding + 16px vão). No desktop continua 292px. */
   return (
-    <div ref={inViewRef} className="w-[292px] shrink-0 snap-start">
+    <div ref={inViewRef} className="w-[min(292px,calc(100vw-96px))] shrink-0 snap-start">
       <button
         type="button"
         aria-label={displayName}
@@ -1111,8 +1148,8 @@ function PanelContinueCard({
         )}
       </button>
       <div className="mt-2 min-w-0 px-0.5">
-        {/* tudoMineTV2: 2 linhas no celular, 1 linha no desktop — ver PanelPosterCard. */}
-        <p className="line-clamp-2 text-[14px] font-bold leading-tight text-white/90 md:line-clamp-none md:truncate">{displayName}</p>
+        {/* tudoMineTV3 (item 5): 3 linhas + degrau de tamanho no celular — ver continueTitleClass. */}
+        <p className={continueTitleClass(displayName)}>{displayName}</p>
         {progressLabel ? (
           <p className="mt-0.5 truncate text-[12px] text-white/50">{progressLabel}</p>
         ) : null}

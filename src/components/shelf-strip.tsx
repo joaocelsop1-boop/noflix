@@ -248,8 +248,12 @@ export function ShelfStrip({
             >
               <span
                 className={cn(
-                  "block h-1 rounded-full transition-all duration-300",
-                  index === pages.index ? "w-5 bg-white" : "w-1.5 bg-white/30",
+                  /* tudoMineTV3 (item 6): o BOTÃO já é 44px (h-11 min-w-11)
+                     — o visual era 4px de altura e ~5px medido no teste.
+                     Sobe para 6px × 8px (24px ativo) para ficar visível
+                     sem deixar de ser um ponto. */
+                  "block h-1.5 rounded-full transition-all duration-300",
+                  index === pages.index ? "w-6 bg-white" : "w-2 bg-white/30",
                 )}
               />
             </button>

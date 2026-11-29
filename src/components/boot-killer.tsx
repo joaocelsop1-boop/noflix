@@ -21,6 +21,14 @@ import { useEffect } from "react";
  */
 export function BootKiller() {
   useEffect(() => {
+    /* tudoMineTV3 (P1): marca que o React hidratou/montou. Este efeito
+       SÓ roda após hidratação bem-sucedida — a sonda inline do layout
+       (load + 8s) lê window.__nfHydrated e, se a flag não estiver
+       marcada, grava o diagnóstico em 'nf-last-error' e recarrega
+       (orçamento do reload de chunk, sem loop). Sem a flag, uma
+       hidratação travada deixava a página renderizada mas sem nenhum
+       handler — exatamente o sintoma "UI morta" do bug do 29/11. */
+    (window as unknown as { __nfHydrated?: boolean }).__nfHydrated = true;
     const t = window.setTimeout(() => {
       /* tudo50: ESCONDER com classe, nunca remover — ver boot-intro.tsx.
          Tirar o #nf-boot do DOM por fora quebra a hidratação do React 19
