@@ -68,6 +68,9 @@ function ModalBody({
   const { inList, toggleList, toast, progress } = useStore();
   const [season, setSeason] = useState(1);
   const [showSeasons, setShowSeasons] = useState(false);
+  /* tudo58 (FALHA 1): navegação em andamento — o 2º clique no Play não
+     re-dispara a navegação enquanto o RSC do /play está em voo. */
+  const [navigating, setNavigating] = useState(false);
   const seasons = useMemo(() => seasonsFor(title), [title]);
   const similar = useMemo(() => similarTo(title, 9), [title]);
   const saved = inList(title.slug);
@@ -117,17 +120,24 @@ function ModalBody({
      e NÃO navega. Série abre o episódio tocado (?s=&e=); filme pula o
      detalhe (panelPlayUrl já leva &resume=1). */
   const play = (opts?: { season?: number; episode?: number }) => {
+    if (navigating) return;
     const s = opts?.season ?? 1;
     const e = opts?.episode ?? 1;
     /* tudo55: reusa a busca do equivalente que o prefetch já disparou na
        abertura do modal — sem ela, o Play buscava de novo no clique. */
+    setNavigating(true);
     void (equivalentRef.current ?? findPanelEquivalent(title.name)).then((entry) => {
       if (!entry) {
         toast("Este título não está no seu servidor");
+        setNavigating(false);
         return;
       }
       const url = panelPlayUrl(entry);
-      onClose();
+      /* tudo58 (FALHA 1): NÃO fecha o modal antes de navegar — a arte do
+         título fica visível durante a espera do RSC do /play (o modal
+         vive no AppShell e sobrevive à navegação). O Player fecha o
+         modal ao montar (player.tsx). Fechar aqui deixava o intervalo
+         modal → detalhe sem arte na tela. */
       router.push(title.kind === "series" ? `${url}&s=${s}&e=${e}` : url);
     });
   };
@@ -139,6 +149,7 @@ function ModalBody({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       className="nf-modal-in fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
+      data-tv-scope="true"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -183,8 +194,10 @@ function ModalBody({
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                data-tv-primary="true"
                 onClick={() => play()}
-                className="focus-brand flex items-center gap-2 rounded-[4px] bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-white/85 active:scale-[0.98]"
+                disabled={navigating}
+                className="focus-brand flex items-center gap-2 rounded-[4px] bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-white/85 active:scale-[0.98] disabled:opacity-70"
               >
                 <PlayIcon width={18} height={18} />
                 Play
@@ -413,6 +426,8 @@ function PanelModalBody({
 }) {
   const router = useRouter();
   const { progress } = useStore();
+  /* tudo58 (FALHA 1): idem ModalBody — navegação em andamento. */
+  const [navigating, setNavigating] = useState(false);
   /* tudo55: o alvo do "Assistir Agora" já é conhecido na abertura (a
      entrada do painel está na mão): resolve o stream agora — filme, ou
      série em S01E01 (tudo57: o detalhe toca o 1º episódio, não o de
@@ -477,7 +492,12 @@ function PanelModalBody({
   }, [onClose]);
 
   const play = () => {
-    onClose();
+    if (navigating) return;
+    setNavigating(true);
+    /* tudo58 (FALHA 1): NÃO fecha o modal antes de navegar — a arte do
+       título fica visível durante a espera do RSC do /play (série: o
+       detalhe espera get_series_info + TMDB). O Player fecha o modal ao
+       montar (player.tsx). */
     router.push(panelPlayUrl(entry));
   };
 
@@ -488,6 +508,7 @@ function PanelModalBody({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       className="nf-modal-in fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
+      data-tv-scope="true"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -549,8 +570,10 @@ function PanelModalBody({
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                data-tv-primary="true"
                 onClick={play}
-                className="focus-brand flex items-center gap-2 rounded-[4px] bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-white/85 active:scale-[0.98]"
+                disabled={navigating}
+                className="focus-brand flex items-center gap-2 rounded-[4px] bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-white/85 active:scale-[0.98] disabled:opacity-70"
               >
                 <PlayIcon width={18} height={18} />
                 Assistir Agora

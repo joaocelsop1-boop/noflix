@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
 import { AnimatePresence, motion } from "framer-motion";
@@ -27,23 +27,48 @@ const genreColors = [
   "#6d4c41",
 ];
 
+type SearchResponse = {
+  local?: CatalogueEntry[];
+};
+
+/**
+ * tudo58 (falha 1): a busca do overlay usa /api/search — a rota só-painel
+ * por construção (cachedPanelCatalogue + filtro, sem nenhum caminho para o
+ * catálogo curado do TMDB). Antes ela chamava /api/catalogue?tab=...&q=
+ * duas vezes (filme + série), e essa rota TEM um fallback para o TMDB
+ * quando o painel vem vazio e o login não é confirmado — um título fora
+ * do painel aparecia na busca e tocava (o player resolve título sem
+ * painel por provedor externo). /api/search não tem esse caminho: sem
+ * painel, volta vazio. A página /app/search já usava /api/search; agora
+ * as duas buscas têm a mesma fonte.
+ */
+async function searchPanel(term: string): Promise<CatalogueEntry[]> {
+  try {
+    const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(term)}`), {
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as SearchResponse;
+    return Array.isArray(data.local) ? data.local : [];
+  } catch {
+    return [];
+  }
+}
+
 type CatalogueResponse = {
   results?: CatalogueEntry[];
   total?: number;
   source?: string;
 };
 
-async function searchPanel(
-  term: string,
-  limit: number,
-): Promise<CatalogueEntry[]> {
-  const q = encodeURIComponent(term);
+/** "Mais buscados" (sem termo): os primeiros filmes/séries do painel. */
+async function searchPanelTop(limit: number): Promise<CatalogueEntry[]> {
   try {
     const [movies, series] = await Promise.all([
-      fetch(apiUrl(`/api/catalogue?tab=movie&q=${q}&limit=${limit}`), { cache: "no-store" }).then(
+      fetch(apiUrl(`/api/catalogue?tab=movie&limit=${limit}`), { cache: "no-store" }).then(
         (r) => (r.ok ? r.json() : null) as Promise<CatalogueResponse | null>,
       ),
-      fetch(apiUrl(`/api/catalogue?tab=series&q=${q}&limit=${limit}`), { cache: "no-store" }).then(
+      fetch(apiUrl(`/api/catalogue?tab=series&limit=${limit}`), { cache: "no-store" }).then(
         (r) => (r.ok ? r.json() : null) as Promise<CatalogueResponse | null>,
       ),
     ]);
@@ -75,9 +100,9 @@ function panelPlayUrl(entry: CatalogueEntry): string {
  * chamava o TMDB — por isso NENHUM resultado de busca exibia ★, nem
  * filme nem série (ex.: "Silo" aparecia "2023 · Série", sem nota, mesmo
  * com o TMDB resolvendo 8.2). Mesmo useTmdbMeta dos cards (mesma chave =
- * cache compartilhado, fila em lote). Nota do TMDB quando há; sem ela, a
- * do catálogo (tudo52 K3 — pré-resolvida no servidor ou do painel);
- * ano do painel quando há, senão do TMDB.
+ * cache compartilhado, fila em lote). tudo58: ordem invertida — a nota do
+ * catálogo (servidor) manda e o TMDB só preenche quando ela falta (ver o
+ * comentário na linha da nota); ano do painel quando há, senão do TMDB.
  */
 function SearchOverlayMeta({
   entry,
@@ -99,7 +124,17 @@ function SearchOverlayMeta({
         }
       : null,
   );
-  const rating = meta?.rating ?? entry.rating;
+  /* tudo58: a nota SERVIDA manda (entry.rating — nota do painel, ou a do
+     TMDB pré-resolvida no servidor quando estava no cache em disco). O
+     resolve do cliente só PREENCHE quando o servidor não tem nota. Antes
+     era o contrário (TMDB ao vivo por cima do servidor) e o card piscava
+     painel -> TMDB a cada carga fria (8.0 -> 8.2 no "Toy Story 5"): o
+     servidor serve a nota do cache em disco (até 7 dias) e o cliente
+     resolvia o vote_average AO VIVO — duas leituras do TMDB em momentos
+     diferentes. Com a nota do servidor mandando, o valor é estável entre
+     as cargas; só muda quando o cache em disco refresca (o próprio TMDB
+     movendo o vote_average), nunca dentro da sessão. */
+  const rating = entry.rating ?? meta?.rating;
   const year = entry.year ?? meta?.year;
   return (
     <span ref={inViewRef}>
@@ -122,6 +157,7 @@ function SearchOverlayMeta({
  */
 export function SearchOverlay() {
   const router = useRouter();
+  const pathname = usePathname();
   const { searchOpen, setSearchOpen } = useStore();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<CatalogueEntry[]>([]);
@@ -129,6 +165,10 @@ export function SearchOverlay() {
   const [searched, setSearched] = useState(false);
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [top, setTop] = useState<CatalogueEntry[]>([]);
+  /** tudo58 (3a): navegação para o play em voo — ver openResult. */
+  const [navigating, setNavigating] = useState(false);
+  const navigatingRef = useRef(false);
+  const navigatingTimer = useRef<number | null>(null);
   /** categorias do painel para o grid "Explore" — nada de gênero TMDB */
   const [panelCategories, setPanelCategories] = useState<
     Array<{ id: string; name: string; slug: string }>
@@ -146,7 +186,7 @@ export function SearchOverlay() {
     void fetchPanelMe().then((me) => {
       setLoggedIn(Boolean(me?.loggedIn));
       if (me?.loggedIn) {
-        void searchPanel("", 8).then((items) => setTop(items.slice(0, 8)));
+        void searchPanelTop(8).then((items) => setTop(items.slice(0, 8)));
         // Categorias do painel (filmes + séries) para o grid de exploração.
         void Promise.all([
           fetch(apiUrl("/api/panel/categories?kind=movie"), { cache: "no-store" }).then((r) =>
@@ -188,7 +228,7 @@ export function SearchOverlay() {
     }
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void searchPanel(term, 24).then((items) => {
+      void searchPanel(term).then((items) => {
         setResults(items);
         setSearched(true);
         setSearching(false);
@@ -197,8 +237,26 @@ export function SearchOverlay() {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const openResult = (entry: CatalogueEntry) => {
+  /* tudo58 (3a): fecha a busca QUANDO a rota mudar de fato — o overlay
+     vive no AppShell e sobrevive à navegação. Antes o openResult fechava
+     na hora e o router.push para o play esperava o payload RSC inteiro
+     (3–4 s sem loading.tsx na rota /play); nesse meio-tempo o usuário
+     caía de volta na home. Agora a busca fica visível com "Abrindo…"
+     até o pathname mudar; se a navegação travar, o estado volta sozinho
+     em 8 s e o X continua fechando. */
+  useEffect(() => {
+    if (!navigatingRef.current) return;
+    navigatingRef.current = false;
+    if (navigatingTimer.current) window.clearTimeout(navigatingTimer.current);
+    setNavigating(false);
     setSearchOpen(false);
+  }, [pathname, setSearchOpen]);
+
+  const openResult = (entry: CatalogueEntry) => {
+    navigatingRef.current = true;
+    setNavigating(true);
+    if (navigatingTimer.current) window.clearTimeout(navigatingTimer.current);
+    navigatingTimer.current = window.setTimeout(() => setNavigating(false), 8000);
     router.push(panelPlayUrl(entry));
   };
 
@@ -325,14 +383,22 @@ export function SearchOverlay() {
             ) : (
               <>
                 <p className="mb-5 text-sm text-white/50">
-                  {searching
-                    ? `Buscando “${query}”…`
-                    : results.length > 0
-                      ? `${results.length} resultado${results.length === 1 ? "" : "s"} para “${query}”`
-                      : searched
-                        ? `Nenhum resultado para “${query}”`
-                        : ""}
+                  {navigating
+                    ? "Abrindo o título…"
+                    : searching
+                      ? `Buscando “${query}”…`
+                      : results.length > 0
+                        ? `${results.length} resultado${results.length === 1 ? "" : "s"} para “${query}”`
+                        : searched
+                          ? `Nenhum resultado para “${query}”`
+                          : ""}
                 </p>
+                {navigating && (
+                  <div className="mb-5 flex items-center gap-3 text-sm text-white/70" aria-live="polite">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-[#e50914]" />
+                    Abrindo o título — um instante…
+                  </div>
+                )}
                 {searched && !searching && results.length === 0 ? (
                   <p className="max-w-md text-sm leading-relaxed text-white/60">
                     Nada com esse nome no seu servidor. Confira a ortografia ou tente
@@ -340,7 +406,13 @@ export function SearchOverlay() {
                     completo.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+                  <div
+                    className={
+                      navigating
+                        ? "pointer-events-none grid grid-cols-3 gap-2.5 opacity-60 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
+                        : "grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
+                    }
+                  >
                     {results.map((entry, i) => (
                       <motion.button
                         key={entry.key}

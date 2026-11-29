@@ -18,6 +18,7 @@ import { ShelfStrip } from "@/components/shelf-strip";
 import { ChevronDownIcon, ChevronRightIcon, PlayIcon } from "@/components/icons";
 import { ContinueRow } from "@/components/row";
 import { useStore } from "@/components/store";
+import { useTvMode } from "@/lib/tv-mode";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { MOVIE_GENRES, SERIES_GENRES } from "@/lib/discover";
 
@@ -318,6 +319,9 @@ export function PanelPosterCard({
      assistindo", que passa playUrl) continua indo direto para o play,
      no minuto/episódio certo. */
   const { openPanel, settings } = useStore();
+  /* tudoTV: só vale quando o modo TV está ativo — fora dele, todos os
+     handlers de foco abaixo são no-ops e nada muda. */
+  const { enabled: tvMode } = useTvMode();
   /* tudo36: só resolve o TMDB quando o card entra na tela — a home
      montava ~200 cards de uma vez e a rajada estourava o limite do TMDB
      (40 req/10s); os 429 viravam null cacheado e a prateleira "Séries"
@@ -339,14 +343,18 @@ export function PanelPosterCard({
      em vez de ficar vazio (a inicial virava "?"). */
   const displayName = cleanTitle(entry.name).title || entry.name.trim();
   const img = artUrl(meta?.poster ?? entry.poster);
-  /* tudo52 (K3): nota do TMDB quando há; sem ela, a do CATÁLOGO
-     (entry.rating — o TMDB pré-resolvido no servidor quando estava em
-     disco, senão a do painel). Antes (tudo27) era SÓ TMDB e o card
-     ficava sem ★ sempre que o TMDB não casava a série — era o K3. A
-     oscilação 8.0 -> 7.6 some nos títulos pré-resolvidos (o servidor
-     já sobrescreveu entry.rating com o TMDB); nos demais, a correção
-     painel -> TMDB continua quando o cliente resolve. */
-  const rating = meta?.rating ?? entry.rating;
+  /* tudo58: a nota SERVIDA manda (entry.rating — nota do painel, ou a do
+     TMDB pré-resolvida no servidor quando estava no cache em disco). O
+     resolve do cliente só PREENCHE quando o servidor não tem nota. Antes
+     era o contrário (TMDB ao vivo por cima do servidor) e o card piscava
+     painel -> TMDB a cada carga fria (8.0 -> 8.2 no "Toy Story 5"): o
+     servidor serve a nota do cache em disco (até 7 dias) e o cliente
+     resolvia o vote_average AO VIVO — duas leituras do TMDB em momentos
+     diferentes. Com a nota do servidor mandando, o valor é estável entre
+     as cargas; só muda quando o cache em disco refresca (o próprio TMDB
+     movendo o vote_average), nunca dentro da sessão. O K3 continua: sem
+     nota em nenhuma fonte, o card fica sem ★ (nunca inventada). */
+  const rating = entry.rating ?? meta?.rating;
   const year = entry.year ?? meta?.year;
   const initial = (displayName.trim()[0] ?? "?").toUpperCase();
   /* capa morta no servidor de imagens: mostra o fallback na hora, sem
@@ -440,29 +448,9 @@ export function PanelPosterCard({
     setHovered(false);
   }, []);
 
-  useEffect(() => {
-    if (!hovered) return;
-    const onViewportChange = () => closePreviewNow();
-    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
-    window.addEventListener("resize", onViewportChange);
-    let observer: IntersectionObserver | null = null;
-    const el = cardRef.current;
-    if (el && typeof IntersectionObserver !== "undefined") {
-      observer = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => !entry.isIntersecting)) closePreviewNow();
-        },
-        { threshold: 0 },
-      );
-      observer.observe(el);
-    }
-    return () => {
-      window.removeEventListener("scroll", onViewportChange, { capture: true });
-      window.removeEventListener("resize", onViewportChange);
-      observer?.disconnect();
-    };
-  }, [hovered, closePreviewNow]);
-
+  /* tudoTV: openPreview vive ANTES do efeito abaixo — o ramo de TV do
+     efeito chama openPreview para reposicionar a prévia no scroll, e
+     usá-lo antes da declaração quebra o tsc (TS2448). Lógica idêntica. */
   const openPreview = useCallback(() => {
     const el = cardRef.current;
     if (!el) return;
@@ -489,6 +477,45 @@ export function PanelPosterCard({
     setHovered(true);
   }, []);
 
+  useEffect(() => {
+    if (!hovered) return;
+    if (tvMode) {
+      /* tudoTV (prévia no foco): no modo TV o fechamento por scroll NÃO
+         vale — o motor espacial rola a fileira/página (scrollIntoView)
+         DEPOIS do focus, e o scroll fecharia a prévia que o foco acabou
+         de abrir. Em vez de fechar, a prévia é REPOSICIONADA a cada
+         scroll/resize (o rect do focus estava desatualizado antes do
+         scroll), grudada no cartão. O fechamento no modo TV é por blur
+         (onCardBlur/onPreviewBlur) — quando o foco sai dos cartões. */
+      const reposition = () => openPreview();
+      window.addEventListener("scroll", reposition, { capture: true, passive: true });
+      window.addEventListener("resize", reposition);
+      return () => {
+        window.removeEventListener("scroll", reposition, { capture: true });
+        window.removeEventListener("resize", reposition);
+      };
+    }
+    const onViewportChange = () => closePreviewNow();
+    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
+    window.addEventListener("resize", onViewportChange);
+    let observer: IntersectionObserver | null = null;
+    const el = cardRef.current;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => !entry.isIntersecting)) closePreviewNow();
+        },
+        { threshold: 0 },
+      );
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("scroll", onViewportChange, { capture: true });
+      window.removeEventListener("resize", onViewportChange);
+      observer?.disconnect();
+    };
+  }, [hovered, closePreviewNow, tvMode, openPreview]);
+
   const scheduleOpen = (event: React.PointerEvent) => {
     if (event.pointerType !== "mouse" || !settings.hoverPreviews) return;
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
@@ -506,6 +533,33 @@ export function PanelPosterCard({
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
   };
 
+  /* tudoTV (prévia no foco): no modo TV não há mouse — a prévia abre no
+     FOCUS do cartão (a MESMA openPreview do hover, sem duplicar lógica e
+     sem o atraso de 420 ms: a seta já é a intenção). Fora do modo TV
+     estes handlers não fazem nada. Ao trocar de cartão, o blur do antigo
+     fecha a dele e o focus do novo abre a dele (crossfade de ~0,22 s).
+     O blur NÃO fecha quando o foco entra na própria prévia (botões Play/
+     detalhe): sem isso a prévia sumiria ao tentar usá-la. */
+  const onCardFocus = () => {
+    if (!tvMode) return;
+    openPreview();
+  };
+  const onCardBlur = (e: React.FocusEvent<HTMLButtonElement>) => {
+    if (!tvMode) return;
+    const next = e.relatedTarget as HTMLElement | null;
+    if (next?.closest?.("[data-tv-preview]")) return;
+    closePreviewNow();
+  };
+  const onPreviewBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (!tvMode) return;
+    const next = e.relatedTarget as HTMLElement | null;
+    /* Voltou para o próprio cartão: o onFocus dele mantém a prévia sem
+       piscar (fechar + reabrir aqui seria um flicker). Qualquer outro
+       destino fecha — para outro cartão, o onFocus dele abre a sua. */
+    if (next === cardRef.current) return;
+    closePreviewNow();
+  };
+
   const previewBg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
   const previewPlayUrl = playUrl ?? panelPlayUrl(entry);
 
@@ -515,6 +569,14 @@ export function PanelPosterCard({
         type="button"
         aria-label={displayName}
         ref={cardRef}
+        /* tudoTV: o motor espacial foca o cartão por setas — tabIndex 0 +
+           data-tv-card marcam o alvo (o CSS do modo TV dá zoom/borda no
+           :focus-visible). onFocus abre a prévia no modo TV; fora dele,
+           foco por Tab/teclado não abre nada. */
+        tabIndex={0}
+        data-tv-card
+        onFocus={onCardFocus}
+        onBlur={onCardBlur}
         onPointerEnter={scheduleOpen}
         onPointerLeave={scheduleClose}
         onPointerDown={onCardPointerDown}
@@ -617,6 +679,11 @@ export function PanelPosterCard({
                 transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
                 onPointerEnter={keepOpen}
                 onPointerLeave={scheduleClose}
+                /* tudoTV: marca a prévia para o onCardBlur não fechar
+                   quando o foco entra nela, e fecha quando o foco sai
+                   dela para outro lugar (onPreviewBlur). */
+                data-tv-preview
+                onBlur={onPreviewBlur}
                 style={{ left: preview.left, top: preview.top, width: preview.width }}
                 className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
               >
@@ -722,9 +789,9 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
       : null,
   );
   const displayName = cleanTitle(entry.name).title || entry.name.trim();
-  /* tudo52 (K3): igual ao PanelPosterCard — TMDB quando há, catálogo
-     (pré-resolvido ou painel) quando não há. */
-  const rating = meta?.rating ?? entry.rating;
+  /* tudo58: igual ao PanelPosterCard — a nota servida manda, o TMDB só
+     preenche quando ela falta (ver o comentário lá). */
+  const rating = entry.rating ?? meta?.rating;
   const year = entry.year ?? meta?.year;
   return (
     <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,186px)] min-w-0 px-0.5 md:ml-[86px]">

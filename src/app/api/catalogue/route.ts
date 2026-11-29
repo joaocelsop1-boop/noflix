@@ -315,6 +315,28 @@ export async function enrichCatalogueEntries(
 }
 
 /**
+ * tudo58 (3b): varreduras do catálogo curado em voo, por aba — a vitrine
+ * do login dispara DUAS chamadas em paralelo (base + busca "moana") e cada
+ * uma começava a SUA própria varredura completa do TMDB (o buildCatalogue
+ * não deduplica chamadas em voo): o dobro de trabalho contra o limite do
+ * TMDB e a vitrine esperando segundos a cada carga fria. Quem chega
+ * enquanto uma varredura roda espera por ELA. Depois que resolve, o memo
+ * do buildCatalogue (6h) responde sozinho.
+ */
+const catalogueInflight = new Map<string, Promise<CatalogueEntry[]>>();
+function buildCatalogueShared(tab: CatalogueTab): Promise<CatalogueEntry[]> {
+  const pending = catalogueInflight.get(tab);
+  if (pending) return pending;
+  const run = buildCatalogue(tab);
+  catalogueInflight.set(tab, run);
+  void run.then(
+    () => catalogueInflight.delete(tab),
+    () => catalogueInflight.delete(tab),
+  );
+  return run;
+}
+
+/**
  * GET /api/catalogue?tab=movie|series|anime&offset=0&limit=120&genre=28&kids=1&q=termo
  *
  * A prateleira de um aba, ordenada por popularidade. `total` é o tamanho da
@@ -350,9 +372,20 @@ export async function GET(request: Request) {
   // SEM login (demonstração); logado sem painel volta vazio (a inicial
   // mostra o erro, nunca TMDB silencioso). O phpMe só é chamado quando o
   // painel veio vazio — no caminho quente não custa nada.
+  // tudo58 (falha 1): o `nf_remember` é o sinal de login — ele só existe
+  // depois de um login bem-sucedido e some no logout (ver layout.tsx).
+  // Com ele presente, a rota NUNCA cai no curado TMDB, mesmo com o painel
+  // vazio: antes bastava a sessão PHP ter expirado (restart do backend
+  // apaga as sessões em arquivo) para o phpMe responder loggedIn:false e
+  // a busca/prateleira do usuário logado servir títulos do TMDB — que
+  // TOCAM (o player resolve título sem painel por provedor externo, via
+  // TMDB id -> IMDb id). Título fora do painel não pode aparecer nem
+  // tocar: logado com painel vazio volta vazio, não curado.
   const panelEntries = await cachedPanelCatalogue(tab, cookies);
   let usePanel = panelEntries.length > 0;
-  if (!usePanel && hasCatalogueKey()) {
+  if (!usePanel && /(?:^|;\s*)nf_remember=[^;]+/.test(cookies ?? "")) {
+    usePanel = true;
+  } else if (!usePanel && hasCatalogueKey()) {
     const me = await phpMe(cookies);
     // phpMe null = backend fora: painel (vazio) — nunca TMDB silencioso.
     usePanel = me === null || me.loggedIn;
@@ -385,7 +418,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const all = await buildCatalogue(tab);
+  const all = await buildCatalogueShared(tab);
   let filtered = all;
   if (q) filtered = filtered.filter((entry) => matchesSearch(entry.name, q));
   if (audience === "kids") filtered = filtered.filter((entry) => entry.audience === "kids" || isKidsEntry(entry));

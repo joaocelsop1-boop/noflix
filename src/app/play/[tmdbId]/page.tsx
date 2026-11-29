@@ -95,7 +95,18 @@ export default async function PlayPage({
     let panelGenres: Genre[] = [];
     let similarCategory: string | undefined;
     const cookieHeader = (await cookies()).toString();
-    if (panelType === "movie") {
+    /* tudo51 (B4): a URL já pula o detalhe (?s=&e= ou &resume=1) — o
+       render NÃO espera o TMDB (race de até 6s): o player vai direto
+       para o play e o hook useTmdbMeta do cliente completa capa, nota e
+       sinopse depois. Sem pulo de detalhe, o TMDB do servidor continua.
+       tudo58 (FALHA 2): o mesmo vale para o get_vod_info/get_series_info
+       do painel (até 4s cada): no caminho direto ao play, o Player já
+       busca esses dados no cliente (fetchPanelInfo) — esperar o painel
+       aqui só atrasava o 1º quadro do filme em até 4s, sem nada que o
+       detalhe precisasse (a visão de detalhe nem é renderizada com
+       picked=true; "Mais como este" só existe nela). */
+    const skipsDetail = Boolean(query.s || query.e || query.resume === "1");
+    if (panelType === "movie" && !skipsDetail) {
       try {
         const info = await phpApi("get_vod_info", {
           cookies: cookieHeader,
@@ -142,7 +153,7 @@ export default async function PlayPage({
       } catch {
         /* painel fora — segue com o ano da URL */
       }
-    } else if (panelType === "series") {
+    } else if (panelType === "series" && !skipsDetail) {
       /* tudo30: a série também tem dados no painel (get_series_info: plot,
          genre, releaseDate) — antes o servidor nem buscava, e sem TMDB o
          detalhe da série nascia vazio; o cliente já buscava isso, mas só
@@ -188,11 +199,8 @@ export default async function PlayPage({
        (o pior caso do RSC cai de ~15s para ~10s; TMDB e painel respondem
        em <1s no normal, então os tetos continuam folgados — e o cliente
        completa o que faltar). */
-    /* tudo51 (B4): a URL já pula o detalhe (?s=&e= ou &resume=1) — o
-       render NÃO espera o TMDB (race de até 6s): o player vai direto
-       para o play e o hook useTmdbMeta do cliente completa capa, nota e
-       sinopse depois. Sem pulo de detalhe, o TMDB do servidor continua. */
-    const skipsDetail = Boolean(query.s || query.e || query.resume === "1");
+    /* tudo51 (B4): ver acima — skipsDetail já definido antes dos fetches
+       do painel. */
     const meta =
       panelType === "live" || skipsDetail
         ? null

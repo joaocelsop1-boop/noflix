@@ -236,6 +236,9 @@ export function NativePlayer({
     hasPlayed: false,
     cooldownUntil: 0,
   });
+  /** tudo58 (FALHA 3): quando começou o seek atual — o watchdog não pode
+      tratar uma busca lenta como trava (ver o intervalo abaixo). */
+  const seekingSinceRef = useRef<number | null>(null);
   const failedRef = useRef(false);
   const onErrorRef = useRef(onError);
   /* tudo55 (FALHA 1): espelho do onFirstFrame — o handler de 'playing'
@@ -304,6 +307,12 @@ export function NativePlayer({
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef(0);
   const [slow, setSlow] = useState(false);
+  /** tudo58 (FALHA 3): o vídeo já tocou alguma vez neste título — depois
+      disso, um rebuffer (seek, recuperação de trava) mostra só o spinner,
+      nunca mais o "Conectando ao Painel…": o rótulo só faz sentido na
+      carga inicial, antes do primeiro quadro. Zera com o título/episódio
+      (efeito de sourceKey, abaixo). */
+  const [everPlayed, setEverPlayed] = useState(false);
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
   const nextFired = useRef(false);
@@ -356,8 +365,19 @@ export function NativePlayer({
     /* tudo54: sem quadro do título novo ainda — a arte volta a cobrir o
        <video> até o primeiro quadro renderizar. */
     setHasFrame(false);
+    setEverPlayed(false);
     trialRef.current = null;
     resumeOverride.current = null;
+    /* tudo58 (FALHA 3): a última posição conhecida é DO TÍTULO/EPISÓDIO
+       atual — sem o reset, o episódio seguinte nascia na posição do
+       anterior (o transporte retomava nela: `resumeAt` preferia
+       lastKnown a startAt). O seek em voo também morre aqui: o alvo
+       era do episódio anterior. Recarga da MESMA fonte (generation)
+       não passa por aqui — lastKnown continua valendo para ela. */
+    lastKnownTime.current = 0;
+    seekTargetRef.current = null;
+    seekFixupsRef.current = 0;
+    seekingSinceRef.current = null;
     stallRef.current = {
       lastTime: 0,
       stalledSince: null,
@@ -452,16 +472,11 @@ export function NativePlayer({
     const escalate = () => {
       if (recovery.current.escalated) return;
       recovery.current.escalated = true;
-      /* tudo30: a troca de fonte NÃO pode perder a posição — antes, um
-         erro de rede no meio do filme escalava para a próxima fonte e o
-         transporte recomeçava do 0 (ou do ponto do resume inicial),
-         porque só o watchdog setava resumeOverride. Guarda a posição
-         atual para o transporte retomar exatamente onde parou. No
-         carregamento inicial currentTime é 0 e nada é guardado. */
-      const currentVideo = videoRef.current;
-      if (currentVideo && Number.isFinite(currentVideo.currentTime) && currentVideo.currentTime > 0) {
-        resumeOverride.current = currentVideo.currentTime;
-      }
+      /* tudo58 (FALHA 3): resumePosition — o currentTime cru aqui podia
+         ser o ponto ANTIGO (seek revertido pelo proxy) e o filme voltava
+         sozinho na troca de fonte. */
+      const resumeAt = resumePosition();
+      if (resumeAt !== null) resumeOverride.current = resumeAt;
       /* tudo21: a fonte atual veio do watchdog (troca por trava no meio) e
          não carregou — volta para a fonte de onde veio, na posição atual,
          em vez de mostrar erro. (tudo20 voltava sempre para o MP4 porque o
@@ -470,10 +485,12 @@ export function NativePlayer({
       if (trialRef.current && sourceIndex === trialRef.current.to) {
         const back = trialRef.current.from;
         trialRef.current = null;
-        const video = videoRef.current;
-        if (video && Number.isFinite(video.currentTime)) {
-          resumeOverride.current = video.currentTime;
-        }
+        /* tudo58 (FALHA 3): o segundo capture NÃO pode sobrescrever com 0 —
+           antes, sem o guarda `> 0`, um currentTime 0 (HLS que nunca
+           carregou) apagava a posição salva acima e o transporte recomeçava
+           do 0:00. Só sobrescreve quando há posição de verdade. */
+        const backAt = resumePosition();
+        if (backAt !== null) resumeOverride.current = backAt;
         sameSourceRetriesRef.current = 0;
         setAttempt(0);
         setSourceIndex(back);
@@ -752,6 +769,7 @@ export function NativePlayer({
     const onWaiting = () => setWaiting(true);
     const onPlaying = () => {
       setWaiting(false);
+      setEverPlayed(true);
       ensureAudioBoost();
       /* tudo55 (FALHA 1): a arte só sai quando o quadro foi apresentado
          (requestVideoFrameCallback dentro do markFirstFrame) — o 'playing'
@@ -872,19 +890,36 @@ export function NativePlayer({
     playableRef.current = playable;
   }, [playable]);
 
+  /**
+   * tudo58 (FALHA 3): de onde retomar uma recarga no meio do filme — o
+   * playhead NUNCA pode voltar sozinho. Ordem:
+   *   1. alvo do seek em voo (o usuário pediu 9:30 e a busca ainda não
+   *      pousou — a posição atual do elemento pode ser o ponto ANTIGO
+   *      para onde a busca reverteu quando o Range do proxy falhou);
+   *   2. posição atual do elemento;
+   *   3. última posição conhecida (timeupdate).
+   * null = nada conhecido (carga inicial) — nunca 0 no meio do filme.
+   */
+  const resumePosition = useCallback((): number | null => {
+    const target = seekTargetRef.current;
+    if (target !== null && Number.isFinite(target) && target >= 0) return target;
+    const video = videoRef.current;
+    if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+      return video.currentTime;
+    }
+    if (lastKnownTime.current > 0) return lastKnownTime.current;
+    return null;
+  }, []);
+
   /** reload the same source at the last known position (stall recovery) */
   const recoverStall = useCallback(() => {
-    const video = videoRef.current;
-    /* tudo30: se o elemento já perdeu a posição (currentTime 0/NaN no
-       momento da trava), usa a última posição conhecida — nunca 0 no
-       meio do filme. */
-    const at =
-      video && Number.isFinite(video.currentTime) && video.currentTime > 0
-        ? video.currentTime
-        : lastKnownTime.current;
-    if (at > 0) resumeOverride.current = at;
+    /* tudo58 (FALHA 3): usa resumePosition — o currentTime cru podia ser
+       o ponto ANTIGO (seek revertido) ou 0 (elemento recém-recarregado),
+       e o filme voltava sozinho. */
+    const at = resumePosition();
+    if (at !== null) resumeOverride.current = at;
     setGeneration((value) => value + 1);
-  }, []);
+  }, [resumePosition]);
 
   /**
    * tudo21: trava no MEIO da reprodução — troca para a PRÓXIMA fonte na
@@ -899,20 +934,16 @@ export function NativePlayer({
     const current = list[sourceIndexRef.current];
     const nextIndex = list.findIndex((_entry, i) => i > sourceIndexRef.current);
     if (!current || nextIndex < 0) return false;
-    const video = videoRef.current;
-    /* tudo30: idem recoverStall — última posição conhecida quando o
-       elemento já perdeu a atual. */
-    const at =
-      video && Number.isFinite(video.currentTime) && video.currentTime > 0
-        ? video.currentTime
-        : lastKnownTime.current;
-    if (at > 0) resumeOverride.current = at;
+    /* tudo58 (FALHA 3): idem recoverStall — resumePosition, nunca o
+       currentTime cru (seek revertido) nem 0. */
+    const at = resumePosition();
+    if (at !== null) resumeOverride.current = at;
     trialRef.current = { from: sourceIndexRef.current, to: nextIndex };
     setAttempt(0);
     setSourceIndex(nextIndex);
     setGeneration((value) => value + 1);
     return true;
-  }, []);
+  }, [resumePosition]);
 
   /**
    * Mid-playback stall watchdog (tudo20, generalizado no tudo21): se
@@ -935,6 +966,24 @@ export function NativePlayer({
       }
       const now = Date.now();
       if (now < stallRef.current.cooldownUntil) return;
+      /* tudo58 (FALHA 3): buscando NÃO é travado — durante um seek o
+         currentTime fica parado no alvo enquanto o proxy/painel busca o
+         novo trecho, e o watchdog recarregava o transporte no meio da
+         busca: a recarga retomava na posição ANTIGA (seek revertido) e o
+         tempo voltava sozinho (9:30 → 8:56). Enquanto seeking, o relógio
+         da trava nem começa. Só depois de 25s buscando sem sair do lugar
+         é que a busca é tratada como trava — e a recarga retoma no ALVO
+         do seek (resumePosition), nunca atrás dele. */
+      if (video.seeking) {
+        if (seekingSinceRef.current === null) seekingSinceRef.current = now;
+        if (now - seekingSinceRef.current < 25_000) {
+          stallRef.current.lastTime = video.currentTime;
+          stallRef.current.stalledSince = null;
+          return;
+        }
+      } else {
+        seekingSinceRef.current = null;
+      }
       if (video.currentTime > 0) {
         stallRef.current.hasPlayed = true;
         lastKnownTime.current = video.currentTime;
@@ -1060,6 +1109,11 @@ export function NativePlayer({
     const target = Math.min(Math.max(base + delta, 0), max);
     seekTargetRef.current = target;
     seekFixupsRef.current = 0;
+    /* tudo58 (FALHA 4): o relógio mostra o alvo NA HORA — antes, o tempo
+       exibido só mudava no próximo timeupdate, e numa busca lenta ele
+       ficava parado ~5s (o 2º clique parecia não ter feito nada). Se a
+       busca reverter, o timeupdate corrige a leitura sozinho. */
+    setTime(target);
     video.currentTime = target;
   }, []);
 
@@ -1069,6 +1123,8 @@ export function NativePlayer({
     const target = Math.max(0, Math.min(1, ratio)) * video.duration;
     seekTargetRef.current = target;
     seekFixupsRef.current = 0;
+    /* tudo58 (FALHA 4): idem seekBy — leitura imediata no alvo. */
+    setTime(target);
     video.currentTime = target;
   }, []);
 
@@ -1149,6 +1205,16 @@ export function NativePlayer({
          o Tab/Enter também não chegava. Com failed, as teclas vão direto
          para os botões da tela de erro ("Tentar novamente" / "Avisar"). */
       if (failed) return;
+      /* tudoTV: com o sheet de episódios ou o menu de opções aberto NO
+         MODO TV, as teclas pertencem aos botões focados (o motor espacial
+         navega por eles) — o seek/volume daqui não pode disparar junto.
+         Só no modo TV (classe tv-mode): no desktop o comportamento é o
+         de sempre. */
+      if (
+        document.documentElement.classList.contains("tv-mode") &&
+        document.querySelector("[data-tv-player-overlay]")
+      )
+        return;
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       switch (event.key.toLowerCase()) {
@@ -1366,12 +1432,15 @@ export function NativePlayer({
         </div>
       )}
 
-      {/* buffering */}
+      {/* buffering — tudo58 (FALHA 3): o rótulo "Conectando ao Painel…"
+          só aparece na carga inicial (antes do vídeo tocar uma vez).
+          No meio do filme — seek lento, recuperação de trava — é só o
+          spinner: o painel já está conectado, o que falta é o trecho. */}
       {waiting && !failed && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
           <div className="flex flex-col items-center gap-3">
             <span className="h-10 w-10 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
-            {slow && (
+            {slow && !everPlayed && (
               <p className="text-[12px] font-medium text-white/60">
                 Conectando ao {playable[sourceIndex]?.label ?? "stream"}…
               </p>
@@ -1483,7 +1552,7 @@ export function NativePlayer({
       {/* chrome */}
       <div
         className={cn(
-          "pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/35 to-transparent px-3 pb-3 pt-12 transition-opacity duration-200 md:px-5 md:pb-4",
+          "pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/35 to-transparent px-3 pb-3 pt-12 transition-opacity duration-200 focus-within:opacity-100 md:px-5 md:pb-4",
           chrome ? "opacity-100" : "opacity-0",
         )}
       >

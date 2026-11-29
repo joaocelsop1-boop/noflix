@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { BellIcon, ChevronDownIcon, CloseIcon, DownloadIcon, MenuIcon, SearchIcon } from "@/components/icons";
 import { useStore } from "@/components/store";
+import { useTvMode } from "@/lib/tv-mode";
 import { usePanelMe } from "@/lib/use-panel-me";
 import { formatDateBR, panelLogout } from "@/lib/panel";
 import { Wordmark } from "@/components/wordmark";
@@ -30,6 +31,9 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { profile, profiles, setProfile, setSearchOpen, hydrated } = useStore();
+  /* tudoTV: toggle manual do modo TV — liga grava "on", desliga "off"
+     (o override manual vence a detecção por user-agent). */
+  const { enabled: tvEnabled, setMode: setTvMode } = useTvMode();
   const { me, loading: meLoading } = usePanelMe();
   const panelUser = me?.loggedIn ? me.user : null;
   /* tudo56: "Entrar" visível só quando se SABE que está deslogado — sem
@@ -421,6 +425,18 @@ export function Navbar() {
                     >
                       Configurações
                     </Link>
+                    {/* tudoTV: liga/desliga o modo TV (navegação por setas
+                        + foco 10-foot). Não fecha o menu, para o ✓ ficar
+                        visível na hora. */}
+                    <button
+                      type="button"
+                      onClick={() => setTvMode(tvEnabled ? "off" : "on")}
+                      aria-pressed={tvEnabled}
+                      className="flex w-full items-center justify-between px-4 py-2 text-left text-white/90 transition hover:underline"
+                    >
+                      <span>Modo TV</span>
+                      <span aria-hidden="true">{tvEnabled ? "✓" : ""}</span>
+                    </button>
                     <a
                       href={appUrl("/cineplus.apk")}
                       download

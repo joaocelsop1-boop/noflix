@@ -403,12 +403,9 @@ export function LiveCatalogue({
  * get_series). O detalhe já tinha os dados porque resolve o TMDB; o card
  * agora resolve também, com o mesmo useTmdbMeta do PanelPosterCard /
  * Top10Caption (mesma chave = cache compartilhado, fila em lote de 25,
- * sem chamada extra por card repetido). Nota do TMDB quando há; sem ela,
- * a do catálogo (tudo52 K3: o servidor pré-resolve do cache em disco e,
- * sem match no TMDB, fica a nota do painel — o card sem ★ era o K3);
- * ano é o do painel quando há, senão o do TMDB. Enquanto resolve, mostra
- * o ano do painel se houver e a nota do catálogo; sem match, fica a nota
- * do painel (nunca quebra).
+ * sem chamada extra por card repetido). tudo58: a nota do catálogo
+ * (servidor) manda e o TMDB só preenche quando ela falta — ver
+ * PanelPosterCard; sem match, fica a nota do painel (nunca quebra).
  */
 function CatalogueCardMeta({ item }: { item: Entry }) {
   // tudo36: gate de viewport — mesmo motivo do PanelPosterCard.
@@ -423,9 +420,9 @@ function CatalogueCardMeta({ item }: { item: Entry }) {
         }
       : null,
   );
-  /* tudo52 (K3): TMDB quando há, catálogo (pré-resolvido ou painel)
-     quando não há — ver PanelPosterCard. */
-  const rating = meta?.rating ?? item.rating;
+  /* tudo58: igual ao PanelPosterCard — a nota servida manda, o TMDB só
+     preenche quando ela falta (ver o comentário lá). */
+  const rating = item.rating ?? meta?.rating;
   const year = item.year ?? meta?.year;
   return (
     <span ref={inViewRef} className="mt-0.5 flex items-center gap-1 text-[9.5px] text-white/45">

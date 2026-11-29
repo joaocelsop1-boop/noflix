@@ -364,3 +364,19 @@ a,
 [data-kids="on"] .wordmark { letter-spacing: 0.02em; }
 [data-kids="on"] .row-shell :where(img) { border-radius: 14px; }
 [data-kids="on"] nav { border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+
+/* tudoTV: modo TV (10-foot) — TUDO aqui só vale com a classe `tv-mode`
+   no <html>, aplicada pelo TvModeProvider quando o modo está ativo.
+   Fora do modo TV, nenhuma destas regras existe: celular/desktop não
+   mudam em nada. Só foco visível + zoom do card focado + tipografia
+   maior — nenhum espaçamento, layout, cor ou herói é tocado. */
+html.tv-mode { font-size: 112.5%; }
+.tv-mode :focus-visible {
+  outline: 3px solid #e50914;
+  outline-offset: 3px;
+}
+.tv-mode [data-tv-card]:focus-visible {
+  transform: scale(1.08);
+  z-index: 5;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}

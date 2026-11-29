@@ -36,8 +36,15 @@ import { TMDB_API_KEY, isBearerToken } from "@/lib/tmdb-key";
 
 /** Quantos títulos da prateleira entram na base do mural (igual ao login). */
 const BOOT_BASE_COUNT = 24;
-/** Quantas capas o mural mostra no máximo. */
-const BOOT_POSTER_COUNT = 20;
+/** Quantas capas o mural mostra no máximo.
+ * tudo58 (3b): 20 -> 12 — primeiro lote menor: cada capa passa pelo proxy
+ * /api/img (o servidor busca no TMDB antes de servir), e 20 imagens em
+ * paralelo na carga fria custavam ~5 s até o mural aparecer. Com 12, a
+ * grade continua cheia (as fileiras esticam — grid-auto-rows:1fr — 8
+ * colunas no desktop = 2 fileiras, 4 no celular = 3) e a primeira tinta
+ * chega mais rápido. As 8 da primeira fileira carregam eager/high
+ * (ver boot-intro.tsx). */
+const BOOT_POSTER_COUNT = 12;
 /** Quanto o splash pode esperar pelo catálogo em memória antes de desistir. */
 const BOOT_CATALOGUE_BUDGET_MS = 300;
 /** Orçamento do caminho rápido (uma página do TMDB) quando o memo está frio. */

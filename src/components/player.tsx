@@ -221,7 +221,7 @@ export function Player({
   cast?: TmdbCastMember[];
 }) {
   const router = useRouter();
-  const { setProgress, progress, toast, settings, updateSettings } = useStore();
+  const { setProgress, progress, toast, settings, updateSettings, openTitle, openPanel } = useStore();
   const audio: AudioTrack = settings.animeAudio ?? "sub";
 
   const [mounted, setMounted] = useState(false);
@@ -416,6 +416,20 @@ export function Player({
   useEffect(() => {
     if (picked) setFirstFrame(false);
   }, [picked, season, episode]);
+
+  /* tudo58 (FALHA 1): o modal que originou este play continua aberto
+     durante a navegação (title-modal.tsx não fecha mais antes do
+     router.push) — a arte dele cobre a espera do RSC. Fecha aqui,
+     quando o Player (detalhe ou vídeo) já está montado: a saída do
+     modal (0,2s) revela o detalhe com a arte, sem intervalo preto.
+     Sem modal aberto, as duas chamadas são no-op. A `key` por título
+     remonta o Player a cada título, então vale também para "Mais como
+     este" e para o próximo episódio por URL. */
+  useEffect(() => {
+    openTitle(null);
+    openPanel(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* tudo57 (FALHA 3): o <video> de aquecimento do prefetch morre aqui —
      quando o 1º quadro chegou, o player real já tem o início do vídeo e
@@ -1527,7 +1541,11 @@ export function Player({
   const activePlayer = playerMeta(player);
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-black text-white">
+    <div
+      className="fixed inset-0 overflow-hidden bg-black text-white"
+      data-tv-scope="true"
+      data-tv-player={picked && !episodesOpen && !menu ? "true" : undefined}
+    >
       {/* warm the connection to whichever embed is next */}
       <link rel="preconnect" href="https://framextv.cc" crossOrigin="" />
       <link rel="dns-prefetch" href="https://framextv.cc" />
@@ -1586,7 +1604,7 @@ export function Player({
           depois que o usuário escolhe um episódio. Não é um popup por cima
           do vídeo. */}
       {!picked && !planBlocked && (
-        <div className="absolute inset-0 z-40 overflow-y-auto bg-black">
+        <div className="absolute inset-0 z-40 overflow-y-auto bg-black" data-tv-scope="true">
           {/* Hero: capa/backdrop da série */}
           <div className="relative h-[42vh] min-h-[260px] w-full overflow-hidden sm:h-[54vh]">
             {detailCover && !coverBroken ? (
@@ -1693,6 +1711,7 @@ export function Player({
               <>
                 <button
                   type="button"
+                  data-tv-primary="true"
                   onClick={() => setPicked(true)}
                   className="mt-6 flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[14px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition hover:bg-[#f6121f] active:scale-[0.98]"
                 >
@@ -1711,6 +1730,7 @@ export function Player({
                   </p>
                   <button
                     type="button"
+                    data-tv-primary="true"
                     onClick={() => pickEpisode(1, 1)}
                     className="mt-4 flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[14px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition hover:bg-[#f6121f] active:scale-[0.98]"
                   >
@@ -1733,6 +1753,7 @@ export function Player({
               <>
                 <button
                   type="button"
+                  data-tv-primary="true"
                   onClick={() => {
                     const first = pickerSeason?.episodes[0];
                     if (pickerSeason && first) pickEpisode(pickerSeason.number, first.number);
@@ -2309,6 +2330,7 @@ export function Player({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.98 }}
               transition={{ duration: 0.14 }}
+              data-tv-player-overlay="true"
               className="pointer-events-auto absolute right-3 top-16 z-40 max-h-[76vh] w-[286px] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0f1220]/[0.98] p-1.5 shadow-2xl backdrop-blur-xl md:right-5"
             >
               <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">
@@ -2739,6 +2761,7 @@ export function Player({
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             role="dialog"
             aria-label="Episódios"
+            data-tv-player-overlay="true"
             className="absolute inset-x-0 bottom-0 z-50 flex max-h-[46vh] w-full flex-col overflow-hidden rounded-t-2xl border border-t border-white/10 bg-[#141414] shadow-[0_-12px_48px_rgba(0,0,0,0.6)] md:max-h-[52vh]"
           >
             <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-white/25" />

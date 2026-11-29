@@ -52,14 +52,28 @@ const SCRIPT = `(function(){
   window.setTimeout(kill, 1200); /* tudo54 (parte 3): 2,1s -> 1,2s — inspeção ao vivo 12:21 mediu ~5s de splash antes do login; reverte o tudo48 (0,9s -> 2,1s). A animação CSS foi reescalada junto (layout.tsx), então o efeito ainda toca até o fim, só mais rápido. */
 })();`;
 
-export function BootIntro({ posters = [] }: { posters?: string[] }) {
+export function BootIntro({ posters = [], hidden = false }: { posters?: string[]; hidden?: boolean }) {
   return (
     <>
-      <div id="nf-boot" aria-hidden="true">
+      {/* tudo58 (falha 2): logado, o splash NÃO aparece — o div nasce já
+          com .nf-boot-gone (display:none na primeira tinta) e o usuário
+          cai direto na Início, com o catálogo. O nó continua no DOM (a
+          regra do tudo50 — nunca remover, só esconder — vale aqui
+          também: o React hidrata com o nó presente). O tudo55 decidiu
+          que o boot logado não ganha o mural TMDB (o mural é do
+          visitante; o splash em si não é do painel) — e o preto+logo com
+          "Carregando seu catálogo…" não pode ficar. Pular o splash é o
+          único desfecho compatível com as duas decisões: sem preto+logo,
+          sem mural inventado no boot logado, e a primeira coisa que o
+          cliente vê é a arte do catálogo dele. O caminho deslogado não
+          muda (mural + animação de 1,2 s). */}
+      <div id="nf-boot" aria-hidden="true" className={hidden ? "nf-boot-gone" : undefined}>
         {/* tudo55: mural de capas REAIS atrás da marca — só quando o layout
-            passa capas (visitante deslogado). As 4 primeiras carregam
-            ansiosas e com prioridade alta, como na faixa da tela de login;
-            sem capas, o span nem existe e o boot fica o preto de sempre.
+            passa capas (visitante deslogado). As 8 primeiras carregam
+            ansiosas e com prioridade alta (tudo58 3b: a primeira fileira
+            do mural no desktop tem 8 capas — antes eram só 4, e o resto
+            da fileira esperava o carregamento preguiçoso); sem capas, o
+            span nem existe e o boot fica o preto de sempre.
             O mural é só mais um filho do #nf-boot: o mecanismo de esconder
             (classe .nf-boot-gone, nunca remover o nó — tudo50) não muda,
             e o script inline abaixo continua exatamente igual. */}
@@ -70,8 +84,8 @@ export function BootIntro({ posters = [] }: { posters?: string[] }) {
                 key={`${i}-${src}`}
                 src={src}
                 alt=""
-                loading={i < 4 ? "eager" : "lazy"}
-                fetchPriority={i < 4 ? "high" : "auto"}
+                loading={i < 8 ? "eager" : "lazy"}
+                fetchPriority={i < 8 ? "high" : "auto"}
               />
             ))}
           </span>

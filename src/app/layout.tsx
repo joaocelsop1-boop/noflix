@@ -4,6 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource/anton/400.css";
 import "./globals.css";
 import { StoreProvider } from "@/components/store";
+import { TvModeProvider } from "@/components/tv-mode-provider";
 import { AppShell } from "@/components/app-shell";
 import { BootIntro } from "@/components/boot-intro";
 import { BootKiller } from "@/components/boot-killer";
@@ -145,10 +146,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <ChunkReload />
         {/* tudo27 (item 5): tira o splash na hidratação — ver boot-killer.tsx */}
         <BootKiller />
-        {/* server-rendered so the title card is the first paint, never a flash */}
-        <BootIntro posters={bootPosters} />
+        {/* server-rendered so the title card is the first paint, never a flash.
+            tudo58 (falha 2): logado, o boot nasce escondido (hidden) — o
+            usuário reabrindo /app cai direto na Início com o catálogo, sem
+            o splash preto+logo de 1,2 s. Deslogado, o splash com mural
+            continua igual. */}
+        <BootIntro posters={bootPosters} hidden={loggedIn} />
         <StoreProvider>
-          <AppShell>{children}</AppShell>
+          <TvModeProvider>
+            <AppShell>{children}</AppShell>
+          </TvModeProvider>
         </StoreProvider>
       </body>
     </html>

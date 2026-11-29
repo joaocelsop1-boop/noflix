@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
 import { cn } from "@/lib/cn";
+import { useTvMode } from "@/lib/tv-mode";
 
 /**
  * One scrolling shelf that feels right on whatever the viewer is holding:
@@ -26,6 +27,9 @@ export function ShelfStrip({
   label?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  /* tudoTV: só vale quando o modo TV está ativo — fora dele, o handler
+     de setas abaixo se comporta exatamente como antes. */
+  const { enabled: tvMode } = useTvMode();
   const [edges, setEdges] = useState({ left: false, right: false });
   const [pages, setPages] = useState({ count: 1, index: 0 });
   const drag = useRef({ active: false, startX: 0, startLeft: 0, moved: 0 });
@@ -146,6 +150,17 @@ export function ShelfStrip({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    /* tudoTV (reconciliação com o motor espacial): no modo TV as setas
+       pertencem ao motor (TvSpatialNav, no provider) — ele move o foco
+       de cartão em cartão e rola a fileira com scrollIntoView, e roda em
+       captura na window, ANTES deste handler. Se a fileira também desse
+       nudge (e preventDefault), o mesmo toque moveria duas vezes: o foco
+       anda um cartão E a fileira salta uma página, rolando o cartão
+       focado para fora da tela. No modo TV a fileira ignora as setas e
+       deixa o motor mandar — sem preventDefault, sem nudge. Home/End
+       continuam com a fileira (o motor não os trata). Fora do modo TV,
+       nada muda. */
+    if (tvMode && (event.key === "ArrowRight" || event.key === "ArrowLeft")) return;
     if (event.key === "ArrowRight") {
       event.preventDefault();
       nudge(1);
@@ -195,7 +210,13 @@ export function ShelfStrip({
         ref={scroller}
         role="list"
         aria-label={label}
-        tabIndex={0}
+        /* tudoTV: no modo TV o container sai da lista de candidatos do
+           motor espacial (ele coleta [tabindex]:not(-1)) — um retângulo
+           do tamanho da fileira inteira como alvo de foco seria um beco
+           sem saída (Enter não faz nada, sem prévia). Os eventos de
+           teclado dos cartões continuam borbulhando até aqui. Fora do
+           modo TV, tabIndex 0 como antes. */
+        tabIndex={tvMode ? -1 : 0}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
