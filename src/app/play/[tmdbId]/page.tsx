@@ -11,6 +11,13 @@ import type { Genre, Title } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+/* tudo53 (GAP 3): NÃO existe loading.tsx neste segmento, de propósito.
+   O esqueleto escuro (spinner vermelho + 3 barras) aparecia em TODA
+   navegação nova para o player — a grade clara sumia na hora e a tela
+   escura piscava antes do player. Sem loading.tsx, o App Router mantém
+   a tela atual (grade/busca/modal) até o RSC do player chegar e troca
+   de uma vez, sem tela intermediária. Não recriar o arquivo. */
+
 /**
  * Play anything the live catalogue finds.
  *  /play/155?title=The Dark Knight&kind=movie

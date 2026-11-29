@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -1220,6 +1220,74 @@ export function Player({
     if (picked) setPicked(false);
     else router.back();
   }, [picked, router]);
+
+  /* tudo53 (GAP 3): o Voltar do navegador, a partir do player, mudava a
+     URL para /app mas o vídeo CONTINUAVA tocando por trás — a navegação
+     de voltar desmontava a rota sem passar pelo exitPlayer/Escape (que
+     pausa ao desmontar o NativePlayer por estado). Espelha o Escape no
+     popstate: ao abrir o player, empilha uma entrada "guarda" com a
+     MESMA URL; o 1º Voltar só desempilha a guarda (a URL não muda, o
+     Next não navega) e o handler sai do player para o detalhe
+     (setPicked(false) — o mesmo passo do Escape, que desmonta o
+     NativePlayer e pausa); o 2º Voltar sai da rota normalmente, já com
+     o vídeo parado. Quando o usuário sai para o detalhe por Escape ou
+     pelo botão Voltar, a guarda é consumida com history.back() para não
+     deixar um Voltar "morto". O pushState é cru e SEM url: o App Router
+     (Next 15.5) intercepta o pushState e copia o estado interno (__NA +
+     árvore) para a entrada, e sem url ele não dispara o restore — a
+     entrada nasce sem re-render. O popstate do 1º Voltar cai no
+     traverse do Next para a mesma URL (sem remontar: o estado `picked`
+     sobrevive) e no handler abaixo, que faz o setPicked(false). */
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const playerGuardRef = useRef(false);
+  useEffect(() => {
+    if (!picked || playerGuardRef.current) return;
+    try {
+      window.history.pushState({ nfPlayerGuard: 1 }, "");
+      playerGuardRef.current = true;
+    } catch {
+      /* sem histórico (iframe?): o Voltar segue o comportamento antigo */
+    }
+  }, [picked]);
+  useEffect(() => {
+    if (picked || !playerGuardRef.current) return;
+    /* saiu para o detalhe por Escape/botão com a guarda ainda na pilha:
+       consome a guarda para o próximo Voltar sair da rota direto. */
+    playerGuardRef.current = false;
+    try {
+      window.history.back();
+    } catch {
+      /* ignore */
+    }
+  }, [picked]);
+  useEffect(() => {
+    const onPopState = () => {
+      if (!playerGuardRef.current) return;
+      playerGuardRef.current = false;
+      if (pickedRef.current) setPicked(false);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  /* tudo53 (GAP 3): rede de segurança para o Voltar — se a rota trocar
+     com o vídeo tocando (dois Voltar seguidos, "Mais como este"), o
+     desmonte do Player pausa toda mídia da página. O cleanup do
+     useLayoutEffect roda síncrono no commit do desmonte, antes dos nós
+     saírem do DOM: pausar aqui alcança o <video> mesmo que o cleanup
+     do NativePlayer não rode. Sair do player nunca pode deixar áudio. */
+  useLayoutEffect(() => {
+    return () => {
+      try {
+        document.querySelectorAll("video").forEach((video) => {
+          video.pause();
+        });
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
 
   /* --------------------------------------------------------------- actions */
 

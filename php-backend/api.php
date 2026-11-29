@@ -313,12 +313,32 @@ function catalog_parse_year($value) {
     return null;
 }
 
+/** Ano embutido no NOME ("Filme (2024)", "Filme · 2024", "Filme.2024").
+ * Mesma regra segura do cleanTitle do Next: só ano em parênteses no fim
+ * ou com "·"/"." antes — ano solto ("Blade Runner 2049") NÃO é ano.
+ * tudo53 (K3): o snapshot guardava year=NULL quando o painel não manda
+ * year/releaseDate, e só o Next re-derivava do nome; com o ano gravado
+ * no sync, o snapshot já nasce certo para todo consumidor. */
+function catalog_year_from_name($name) {
+    $s = trim((string)$name);
+    if ($s === '') return null;
+    if (preg_match('/\(\s*(\d{4})\s*\)\s*$/', $s, $m)) {
+        $y = (int)$m[1];
+        if ($y >= 1900 && $y <= 2100) return $y;
+    }
+    if (preg_match('/[·.]\s*(\d{4})\s*$/', $s, $m)) {
+        $y = (int)$m[1];
+        if ($y >= 1900 && $y <= 2100) return $y;
+    }
+    return null;
+}
+
 /** Normaliza um item cru do painel para a linha do catalog_items.
  * Devolve null quando não dá para identificar o título (sem id/nome).
  * A nota segue a mesma regra do Next (rating_5based x2, senão rating);
  * NULL = o painel não informou (diferente de 0 — o front distingue
- * "sem nota" de "nota zero"). O ano do fim do nome ("Filme (2024)") NÃO
- * é extraído aqui: o Next já o tira com cleanTitle ao mapear. */
+ * "sem nota" de "nota zero"). O ano do fim do nome ("Filme (2024)")
+ * é o 3º fallback (tudo53), depois de year e releaseDate. */
 function catalog_normalize_item($raw, $kind, $catMap, $sortOrder) {
     if (!is_array($raw)) return null;
     $id = isset($raw['stream_id']) ? (int)$raw['stream_id'] : (isset($raw['series_id']) ? (int)$raw['series_id'] : 0);
@@ -333,6 +353,7 @@ function catalog_normalize_item($raw, $kind, $catMap, $sortOrder) {
     }
     $year = catalog_parse_year($raw['year'] ?? null);
     if ($year === null) $year = catalog_parse_year($raw['releaseDate'] ?? $raw['first_air_date'] ?? null);
+    if ($year === null) $year = catalog_year_from_name($name);
     $catId = isset($raw['category_id']) ? (string)$raw['category_id'] : null;
     $clean = mb_strtolower($name, 'UTF-8');
     $trans = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $clean);

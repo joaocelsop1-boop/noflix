@@ -12,10 +12,12 @@
  *
  * A exibição (e a busca no TMDB) usa o nome limpo + o ano separado.
  * Só tira o que está no FIM do título: "[...]", "(AAAA)", ".AAAA" e ano
- * solto repetidos — e um índice/letra solta na FRENTE, quando o resto
- * mostra que não faz parte do título. Um ano no meio do nome
- * ("2001: Uma Odisseia no Espaço") fica intacto, e artigo inicial
- * ("A Cacada", "Os Desajustados") nunca é removido.
+ * solto repetidos, sufixos nus de formato/qualidade/áudio ("4K",
+ * "Dublado") e de temporada/parte ("S01", "– Parte 1") — e um
+ * índice/letra solta na FRENTE, quando o resto mostra que não faz parte
+ * do título. Um ano no meio do nome ("2001: Uma Odisseia no Espaço")
+ * fica intacto, e artigo inicial ("A Cacada", "Os Desajustados") nunca
+ * é removido.
  */
 
 export type CleanedTitle = {
@@ -70,6 +72,73 @@ function parenJunk(inner: string): { strip: boolean; year?: number } {
   return { strip: true, year };
 }
 
+/** Sufixos de formato/qualidade/áudio FORA de parênteses, no fim do nome.
+ * HARD — "4k", "1080p", "x264", "bluray", "webdl"... e "dublado",
+ * "legendado", "dual", "audio": nunca são palavra de título, saem
+ * sempre. SOFT — palavra que PODE ser título ("nacional", "original",
+ * "completo", "cinema", "cam"): só sai com ≥2 palavras sobrando no
+ * título, ou no meio de uma cadeia de sufixos (CLUSTER: "pt", "br",
+ * "e", "and", "multi" — "PT-BR", "Dublado e Legendado", "Multi
+ * Áudio"). Sem a guarda, "Tesouro Nacional" e "Pecado Original"
+ * perderiam a última palavra — e "original"/"nacional" ficam FORA do
+ * cluster de propósito ("Pecado Original Dublado" para em "Pecado
+ * Original"). "5.1"/"7.1" são canais de áudio, não ano nem título. */
+const BARE_HARD_TOKENS = new Set([
+  "4k", "8k", "2k", "fhd", "uhd", "hd", "sd", "fullhd", "bluray",
+  "webdl", "webrip", "hdtv", "hevc", "x264", "x265", "h264", "h265",
+  "xvid", "hdr", "3d", "imax", "brrip", "hdrip", "dvdrip", "camrip",
+  "hdcam", "hdts", "telesync", "hdtc", "korsub", "truehd", "dts",
+  "ac3", "aac", "dolby", "proper", "repack", "unrated", "remaster",
+  "dl", "rip", "leg", "dub", "dublado", "legendado", "dual", "audio", "ptbr",
+  "5.1", "7.1",
+]);
+const BARE_SOFT_TOKENS = new Set([
+  "nacional", "original", "completo", "completa", "multi", "cinema",
+  "cam", "web", "dc", "estendido", "estendida", "extended",
+  "pt", "br", "e", "and",
+]);
+const BARE_CLUSTER_TOKENS = new Set(["pt", "br", "e", "and", "multi"]);
+
+/** Tira UM sufixo nu do fim do nome (ou null quando não há). `run` diz
+ * se outro sufixo já saiu neste passo (cadeia de sufixos); `prev` é o
+ * último sufixo tirado ("web" só sai quando o anterior foi "dl"/"rip" —
+ * "WEB-DL"/"WEB-RIP" é um sufixo só, partido no traço — senão
+ * "Charlotte's Web 4K" perderia o "Web"). Nunca esvazia o título: o
+ * último token precisa ter um separador antes dele ("Cam" sozinho fica
+ * intacto). */
+function stripBareSuffix(
+  s: string,
+  run: boolean,
+  prev: string | null,
+): { next: string; token: string } | null {
+  const m = s.match(/[\s\-–—]+([^\s\-–—]+?)[.,;:]*\s*$/);
+  if (!m || m.index === undefined) return null;
+  const token = m[1]
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/^[([.]+|[)\].]+$/g, "");
+  if (!token) return null;
+  const isHard =
+    BARE_HARD_TOKENS.has(token) ||
+    /^\d{3,4}p$/.test(token) ||
+    /^\d+k$/.test(token);
+  if (!isHard) {
+    if (!BARE_SOFT_TOKENS.has(token)) return null;
+    /* Conector ("e"/"and") só existe como parte da cadeia — sozinho no
+       fim ("Wall-E") é título. */
+    if (token === "e" || token === "and") {
+      if (!run) return null;
+    } else if (token === "web" && (prev === "dl" || prev === "rip")) {
+      /* "WEB-DL" / "WEB-RIP": o "web" é a outra metade do sufixo. */
+    } else if (!run || !BARE_CLUSTER_TOKENS.has(token)) {
+      const rest = s.slice(0, m.index).trim();
+      if (rest.split(/[\s\-–—]+/).filter(Boolean).length < 2) return null;
+    }
+  }
+  return { next: s.slice(0, m.index).trim(), token };
+}
+
 export function cleanTitle(raw: string): CleanedTitle {
   let s = (raw ?? "").trim();
   // "[Lançamento]", "[L]", "[D]"... — qualquer colchete, em qualquer posição.
@@ -78,15 +147,23 @@ export function cleanTitle(raw: string): CleanedTitle {
   // "THE K2 (LEG)" vira "THE K2"; "Baby Looney Tunes (2002) (2002)"
   // vira "Baby Looney Tunes" + 2002; "MOANA 2 (Cinema)" vira "MOANA 2".
   let year: number | undefined;
-  for (;;) {
-    const m = s.match(/\(\s*([^()]*)\s*\)\s*$/);
-    if (!m) break;
-    const inner = m[1].trim();
-    const junk = parenJunk(inner);
-    if (!junk.strip) break;
-    if (junk.year !== undefined && year === undefined) year = junk.year;
-    s = s.slice(0, m.index ?? 0).trim();
-  }
+  /* tudo53: o parêntese com o ano pode ficar no fim só DEPOIS que o
+     sufixo atrás dele sai — "Lá na Minha Terra (2026) · 2026" (o "·
+     2026" sai no loop de ano abaixo) e "Filme (2024) Dublado" (o
+     "Dublado" sai no loop de sufixos nus). Por isso o mesmo passo roda
+     3x: antes do ano solto, depois dele e depois dos sufixos nus. */
+  const stripTrailingParens = (): void => {
+    for (;;) {
+      const m = s.match(/\(\s*([^()]*)\s*\)\s*$/);
+      if (!m) break;
+      const inner = m[1].trim();
+      const junk = parenJunk(inner);
+      if (!junk.strip) break;
+      if (junk.year !== undefined && year === undefined) year = junk.year;
+      s = s.slice(0, m.index ?? 0).trim();
+    }
+  };
+  stripTrailingParens();
   /* tudo27: ano no fim SEM parênteses, repetido ou com ponto.
      "Ladies First 2026 · 2025" vira "Ladies First" + 2025 (o último ano
      é o do campo ano do painel; o primeiro é o que já estava no nome).
@@ -124,6 +201,7 @@ export function cleanTitle(raw: string): CleanedTitle {
     }
     break;
   }
+  stripTrailingParens();
   /* tudo27: índice de lista na frente do título ("1 12 Rodadas",
      "2 242310") — um número curto seguido de outro número é o índice da
      lista, não o título. Só tira quando o próximo token também começa
@@ -133,15 +211,28 @@ export function cleanTitle(raw: string): CleanedTitle {
     if (!m) break;
     s = s.slice(m[0].length).trim();
   }
-  /* tudo51 (K3): sufixos de temporada/parte FORA de parênteses — o painel
-     devolve "Show S01", "Show T1", "Show 1ª Temporada" e "Filme – Parte 1"
-     e o TMDB não casava nada (null cacheado). Só tira no FIM do título,
-     em loop (podem empilhar). Seguro: "S01"/"T1" no fim nunca é título
-     ("T1" de Terminator seria "O Exterminador", não "… T1"); "Parte N"
-     só sai com traço antes e número — "Duna: Parte Dois" (palavra, não
-     número) fica intacto, e "(Parte 2)" ENTRE parênteses continua
-     intacto (regra do parenJunk acima — pedaço real do título). */
+  /* tudo51 (K3) + tudo53: sufixos de temporada/parte E de formato/
+     qualidade/áudio FORA de parênteses — o painel devolve "Show S01",
+     "Show T1", "Show 1ª Temporada", "Filme – Parte 1", "Moana 2 4K" e
+     "Filme Dublado", e o TMDB não casava nada (null cacheado). Só tira
+     no FIM do título, em loop (podem empilhar: "Show S01 Dublado").
+     Seguro: "S01"/"T1" no fim nunca é título ("T1" de Terminator seria
+     "O Exterminador", não "… T1"); "Parte N" só sai com traço antes e
+     número — "Duna: Parte Dois" (palavra, não número) fica intacto, e
+     "(Parte 2)" ENTRE parênteses continua intacto (regra do parenJunk
+     acima — pedaço real do título). Os sufixos nus seguem as regras do
+     stripBareSuffix (formato/resolução sempre; palavra de áudio/idioma
+     com guarda contra comer título). */
+  let strippedRun = false;
+  let lastBareToken: string | null = null;
   for (;;) {
+    const bare = stripBareSuffix(s, strippedRun, lastBareToken);
+    if (bare !== null) {
+      s = bare.next;
+      lastBareToken = bare.token;
+      strippedRun = true;
+      continue;
+    }
     const m =
       s.match(/\s+S\d{1,2}(?:E\d{1,2})?\s*$/i) ??
       s.match(/\s+T\d{1,2}\s*$/i) ??
@@ -150,7 +241,9 @@ export function cleanTitle(raw: string): CleanedTitle {
       s.match(/\s*[–—-]\s*Parte\s+\d{1,2}\s*$/i);
     if (!m) break;
     s = s.slice(0, m.index ?? 0).trim();
+    strippedRun = true;
   }
+  stripTrailingParens();
   /* tudo27: letra solta na frente ("S Spontaneous.2020") — só tira
      quando um ano foi tirado do fim: a letra é um prefixo estranho do
      painel, não o título. Sem ano no fim, o artigo fica ("A Cacada"). */

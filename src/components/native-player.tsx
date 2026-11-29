@@ -229,6 +229,12 @@ export function NativePlayer({
   const [speed, setSpeed] = useState(1);
   const [failed, setFailed] = useState(false);
   const [flash, setFlash] = useState<null | "back" | "forward">(null);
+  /* tudo53 (GAP 2): aviso transitório curto junto aos controles — ex.:
+     "Sem legendas neste vídeo" quando o L/C é apertado sem faixas.
+     Reaproveita o padrão do `flash` (±10s): pill pequena sobre o vídeo,
+     some sozinha, sem nenhum sistema novo de toast. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef(0);
   const [slow, setSlow] = useState(false);
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -870,10 +876,23 @@ export function NativePlayer({
     hideTimer.current = window.setTimeout(() => setChrome(false), 2800);
   }, []);
 
+  /* tudo53 (GAP 2): mostra o aviso transitório e o esconde sozinho em
+     2s — tempo de ler a frase. Apertar de novo reinicia o timer. */
+  const showNotice = useCallback(
+    (message: string) => {
+      setNotice(message);
+      if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 2000);
+      poke();
+    },
+    [poke],
+  );
+
   useEffect(() => {
     poke();
     return () => {
       if (hideTimer.current) window.clearTimeout(hideTimer.current);
+      if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
     };
   }, [poke]);
 
@@ -945,9 +964,16 @@ export function NativePlayer({
   }, [menuRef]);
 
   /** tudo52 (NodeX: L ou C): liga/desliga a legenda — alterna entre a
-   * primeira faixa disponível e Off. Sem faixa, não faz nada. */
+   * primeira faixa disponível e Off.
+   * tudo53 (GAP 2): sem faixa, o botão continua visível (desabilitado) e
+   * o L/C mostra "Sem legendas neste vídeo" em vez de não fazer nada —
+   * o stream do painel não traz faixas separadas, então esconder o
+   * controle parecia botão quebrado. */
   const toggleCaptions = useCallback(() => {
-    if (captionTracks.length === 0) return;
+    if (captionTracks.length === 0) {
+      showNotice("Sem legendas neste vídeo");
+      return;
+    }
     const next = caption === -1 ? captionTracks[0].index : -1;
     if (next === -1 && videoRef.current) {
       /* caminho HLS nativo (Safari): desliga as textTracks do elemento,
@@ -957,7 +983,7 @@ export function NativePlayer({
     }
     setCaption(next);
     poke();
-  }, [caption, captionTracks, poke]);
+  }, [caption, captionTracks, poke, showNotice]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1140,6 +1166,17 @@ export function NativePlayer({
         >
           <span className="flex items-center gap-1 text-[13px] font-semibold text-white/90">
             {flash === "back" ? <RewindIcon width={18} height={18} /> : <ForwardIcon width={18} height={18} />}10s
+          </span>
+        </div>
+      )}
+
+      {/* tudo53 (GAP 2): aviso transitório — "Sem legendas neste vídeo",
+          "Só uma faixa de áudio neste vídeo". Mesmo padrão visual do flash
+          (±10s): pill sobre o vídeo, sem bloquear cliques, some sozinha. */}
+      {notice && (
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2">
+          <span className="whitespace-nowrap rounded-full border border-white/10 bg-black/80 px-3.5 py-1.5 text-[12.5px] font-medium text-white/90">
+            {notice}
           </span>
         </div>
       )}
@@ -1372,74 +1409,108 @@ export function NativePlayer({
 
               {/* captions — tudo52: o botão mostra quando a legenda está
                   ligada (destaque); L/C liga/desliga pelo teclado, o menu
-                  escolhe a faixa quando há mais de uma. */}
-              {captionTracks.length > 0 && (
-                <MenuButton
-                  icon={<SubtitlesIcon width={17} height={17} />}
-                  label="Legendas"
-                  active={menu === "captions"}
-                  highlight={caption !== -1}
-                  onClick={() => setMenu(menu === "captions" ? null : "captions")}
-                  chrome={chrome}
-                  panel={
-                    <Panel>
+                  escolhe a faixa quando há mais de uma.
+                  tudo53 (GAP 2): o botão é SEMPRE renderizado — sem faixas
+                  ele fica desabilitado ("Desligada") em vez de sumir, e o
+                  clique mostra "Sem legendas neste vídeo", igual ao L/C.
+                  O stream do painel não traz faixas separadas (NodeX mostra
+                  "Legendas: Desligada" nesse caso, nunca some com o botão). */}
+              <MenuButton
+                icon={<SubtitlesIcon width={17} height={17} />}
+                label="Legendas"
+                title={
+                  captionTracks.length === 0
+                    ? "Legendas: Desligada — sem legendas neste vídeo"
+                    : caption === -1
+                      ? "Legendas: Desligada (L)"
+                      : `Legendas: ${captionTracks.find((entry) => entry.index === caption)?.label ?? "ligada"} (L)`
+                }
+                disabled={captionTracks.length === 0}
+                active={menu === "captions"}
+                highlight={caption !== -1}
+                onClick={() => {
+                  if (captionTracks.length === 0) {
+                    showNotice("Sem legendas neste vídeo");
+                    return;
+                  }
+                  setMenu(menu === "captions" ? null : "captions");
+                }}
+                chrome={chrome}
+                panel={
+                  <Panel>
+                    <Option
+                      active={caption === -1}
+                      onClick={() => {
+                        if (videoRef.current) videoRef.current.textTracks[0] && (videoRef.current.textTracks[0].mode = "disabled");
+                        setCaption(-1);
+                        setMenu(null);
+                      }}
+                    >
+                      Off
+                    </Option>
+                    {captionTracks.map((track) => (
                       <Option
-                        active={caption === -1}
+                        key={track.index}
+                        active={caption === track.index}
                         onClick={() => {
-                          if (videoRef.current) videoRef.current.textTracks[0] && (videoRef.current.textTracks[0].mode = "disabled");
-                          setCaption(-1);
+                          setCaption(track.index);
                           setMenu(null);
                         }}
                       >
-                        Off
+                        {track.label}
                       </Option>
-                      {captionTracks.map((track) => (
-                        <Option
-                          key={track.index}
-                          active={caption === track.index}
-                          onClick={() => {
-                            setCaption(track.index);
-                            setMenu(null);
-                          }}
-                        >
-                          {track.label}
-                        </Option>
-                      ))}
-                    </Panel>
-                  }
-                />
-              )}
+                    ))}
+                  </Panel>
+                }
+              />
 
               {/* tudo52: SEM menu de qualidade — a qualidade é sempre
                   automática/adaptativa (ABR do hls.js, startLevel -1).
                   Não há seletor manual, igual ao NodeX. */}
 
-              {/* audio track */}
-              {audioTracks.length > 1 && (
-                <MenuButton
-                  label="Áudio"
-                  active={menu === "audio"}
-                  onClick={() => setMenu(menu === "audio" ? null : "audio")}
-                  text={audioTracks.find((entry) => entry.index === audio)?.label ?? "Áudio"}
-                  chrome={chrome}
-                  panel={
-                    <Panel>
-                      {audioTracks.map((track) => (
-                        <Option
-                          key={track.index}
-                          active={audio === track.index}
-                          onClick={() => {
-                            setAudio(track.index);
-                            setMenu(null);
-                          }}
-                        >
-                          {track.label}
-                        </Option>
-                      ))}
-                    </Panel>
+              {/* audio track — tudo53 (GAP 2): o botão é SEMPRE renderizado,
+                  igual ao de legendas. Com 1 faixa (ou nenhuma informação
+                  de faixa alternativa — ex.: MP4, ou HLS sem
+                  AUDIO_TRACKS_UPDATED) ele fica desabilitado mostrando a
+                  faixa atual, e o clique avisa "Só uma faixa de áudio
+                  neste vídeo" em vez de o controle sumir sem explicação. */}
+              <MenuButton
+                label="Áudio"
+                title={
+                  audioTracks.length > 1
+                    ? `Áudio: ${audioTracks.find((entry) => entry.index === audio)?.label ?? "Áudio"}`
+                    : audioTracks.length === 1
+                      ? `Áudio: ${audioTracks[0].label} — só uma faixa neste vídeo`
+                      : "Áudio — só uma faixa neste vídeo"
+                }
+                disabled={audioTracks.length <= 1}
+                active={menu === "audio"}
+                onClick={() => {
+                  if (audioTracks.length <= 1) {
+                    showNotice("Só uma faixa de áudio neste vídeo");
+                    return;
                   }
-                />
-              )}
+                  setMenu(menu === "audio" ? null : "audio");
+                }}
+                text={audioTracks.find((entry) => entry.index === audio)?.label ?? "Áudio"}
+                chrome={chrome}
+                panel={
+                  <Panel>
+                    {audioTracks.map((track) => (
+                      <Option
+                        key={track.index}
+                        active={audio === track.index}
+                        onClick={() => {
+                          setAudio(track.index);
+                          setMenu(null);
+                        }}
+                      >
+                        {track.label}
+                      </Option>
+                    ))}
+                  </Panel>
+                }
+              />
 
               {/* playback speed */}
               <MenuButton
@@ -1524,6 +1595,8 @@ function MenuButton({
   icon,
   active,
   highlight,
+  disabled,
+  title,
   onClick,
   panel,
 }: {
@@ -1534,6 +1607,11 @@ function MenuButton({
   /** tudo52: estado ligado (ex.: legenda ativa) — destaque visual sem
       abrir o menu. */
   highlight?: boolean;
+  /** tudo53 (GAP 2): controle sem opção no stream atual (ex.: legenda
+      sem faixas, áudio com 1 faixa) — fica visível, apagado, sem chevron
+      e sem abrir menu; o clique mostra o aviso, não some. */
+  disabled?: boolean;
+  title?: string;
   onClick: () => void;
   panel: React.ReactNode;
   chrome?: boolean;
@@ -1544,14 +1622,20 @@ function MenuButton({
         type="button"
         onClick={onClick}
         aria-label={label}
+        title={title}
+        aria-disabled={disabled || undefined}
         aria-pressed={highlight ?? undefined}
         className={cn(
           "flex items-center gap-1 rounded px-1.5 py-1 text-[11.5px] font-medium transition",
-          active || highlight ? "bg-white/20 text-white" : "text-white/80 hover:text-white",
+          disabled
+            ? "cursor-default text-white/40"
+            : active || highlight
+              ? "bg-white/20 text-white"
+              : "text-white/80 hover:text-white",
         )}
       >
         {icon ?? text ?? label}
-        <ChevronDownIcon width={11} height={11} />
+        {!disabled && <ChevronDownIcon width={11} height={11} />}
       </button>
       {active && panel}
     </div>

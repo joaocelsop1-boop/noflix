@@ -108,7 +108,7 @@ function ModalBody({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
+      className="nf-modal-in fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -390,7 +390,36 @@ function PanelModalBody({
   const rating = meta?.rating ?? entry.rating;
   const overview = meta?.overview ?? entry.overview;
   const genres = meta && meta.genres.length > 0 ? meta.genres : [];
-  const bg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
+  /* tudo53 (GAP 3): a imagem do cabeçalho NÃO pode trocar no meio do
+     carregamento. Antes, `bg` era a arte do painel na montagem e virava a
+     arte do TMDB quando o meta resolvia (~120ms de debounce + rede): o
+     navegador descartava a imagem antiga na hora e a nova ainda estava
+     baixando — o cabeçalho apagava para o gradiente escuro e a imagem
+     nova entrava de supetão. Era a piscada que acontecia em TODO filme
+     (não depende do título: todo clique resolve o meta depois de abrir).
+     Agora a troca só acontece DEPOIS do preload: o modal nasce com a
+     arte do painel e a do TMDB assume já carregada, sem quadro em branco.
+     Se o preload falhar, fica a arte do painel (fail open, sem piscar). */
+  const targetBg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
+  const [shownBg, setShownBg] = useState<string | undefined>(() =>
+    artUrl(entry.backdrop ?? entry.poster),
+  );
+  useEffect(() => {
+    if (!targetBg || targetBg === shownBg) return;
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      if (alive) setShownBg(targetBg);
+    };
+    img.onerror = () => {
+      /* arte do TMDB morta: mantém a do painel, sem trocar para nada. */
+    };
+    img.src = targetBg;
+    return () => {
+      alive = false;
+    };
+  }, [targetBg, shownBg]);
+  const bg = shownBg;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -411,7 +440,7 @@ function PanelModalBody({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
+      className="nf-modal-in fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-black/75 px-0 py-0 backdrop-blur-sm md:px-4 md:py-10"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

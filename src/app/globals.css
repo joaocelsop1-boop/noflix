@@ -22,6 +22,13 @@ html {
   scroll-behavior: smooth;
   background-color: #0d1526;
   color-scheme: dark;
+  /* tudo53 (GAP 3): reserva a calha da barra de rolagem SEMPRE — ao abrir
+     o modal a store trava o scroll do body (overflow:hidden) e a barra
+     some: sem a calha reservada a página inteira saltava ~10px para a
+     direita no mesmo quadro em que o backdrop escurecia, e o conjunto
+     lia como "a tela pisca" em todo clique num filme. Com a calha fixa,
+     abrir/fechar o modal não mexe no layout. */
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -135,6 +142,34 @@ body {
 }
 .nf-rise {
   animation: nf-rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* tudo53 (GAP 3): fade de ENTRADA do backdrop do modal — antes o backdrop
+   (bg-black/75 + backdrop-blur-sm) nascia em opacity 1 num único quadro:
+   a tela inteira escurecia e borrava de uma vez, e o borrão do
+   backdrop-filter repintando a viewport inteira piscava. O fade de 180ms
+   amortece a entrada sem mudar o estado final.
+   "Fail-visible" (mesma regra do tudo50): a opacidade base do elemento
+   continua 1 — a animação é só um realce. Se ela não rodar por qualquer
+   motivo, o modal nasce visível como antes e nunca fica invisível
+   comendo clique. Sem fill-mode: ao terminar, a opacidade volta a ser a
+   inline do framer-motion, então o fade de SAÍDA (exit opacity 0)
+   continua funcionando. */
+@keyframes nf-modal-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.nf-modal-in {
+  animation: nf-modal-in 0.18s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nf-modal-in {
+    animation: none;
+  }
 }
 
 /* Hero "ken burns" drift */

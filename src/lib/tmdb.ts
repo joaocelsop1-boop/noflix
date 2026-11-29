@@ -84,13 +84,22 @@ function credential(): string {
   ).trim();
 }
 
-/** Normaliza para comparar: minúsculo, sem acento e sem pontuação. */
+/** Normaliza para comparar: minúsculo, sem acento e sem pontuação.
+ * tudo53: "&" vira "e" e os conectores "e"/"and" somem dos dois lados —
+ * "Lei e Ordem: Toronto" e "Lei & Ordem: Toronto" (título pt-BR do
+ * TMDB) têm que ser o MESMO título. Sem isso o match caía para 65
+ * (< MIN_SCORE 75) e a série ficava sem ★ E sem ano, sem nada no
+ * painel para recuperar. Conector não discrimina título nenhum. */
 function norm(s: string): string {
   return s
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
+    .replace(/&/g, " e ")
     .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter((w) => w !== "e" && w !== "and")
+    .join(" ")
     .trim();
 }
 
@@ -536,12 +545,17 @@ async function writeDisk(cacheKey: string, meta: TmdbMeta | null): Promise<void>
   }
 }
 
-/** Chave do cache TMDB (memória + disco) para um título. */
+/** Chave do cache TMDB (memória + disco) para um título.
+ * tudo53: v3 -> v4 — o cleanTitle mudou (sufixo nu sai do título) e o
+ * scoreMatch mudou ("&"/"e" não pesam mais), então a chave antiga
+ * guarda nulls envenenados do critério velho ("Lei e Ordem: Toronto"
+ * cacheada null com 65 < 75). Subir a versão invalida tudo de uma vez;
+ * os títulos voltam a resolver sob demanda (precedente tudo28/tudo36). */
 function tmdbCacheKey(ref: TmdbRef): string {
   const cleaned = cleanTitle(ref.title);
   const title = cleaned.title;
   const year = cleaned.year ?? ref.year;
-  return `v3|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
+  return `v4|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
 }
 
 /**
