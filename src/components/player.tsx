@@ -47,7 +47,7 @@ import { PanelPosterCard } from "@/components/panel-home";
 import type { TmdbCastMember } from "@/lib/tmdb-types";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { fetchPanelMe, fetchPanelInfo } from "@/lib/panel";
-import { consumeStreamPrefetch } from "@/lib/stream-prefetch";
+import { consumeStreamPrefetch, discardPrefetchMedia } from "@/lib/stream-prefetch";
 import type { Season, Title } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -254,7 +254,13 @@ export function Player({
   );
   /* embeds first — they are live right now, and a stale direct link used to
      leave the frame black. The CinePlus player is opt-in from the server menu. */
-  const [nativeMode, setNativeMode] = useState(false);
+  /* tudo57 (FALHA 1): títulos do painel SEMPRE usam o player próprio —
+     o estado inicial já nasce true em vez de esperar o efeito pós-mount:
+     no 1º paint o nativeMode=false escondia o overlay ("Buscando o
+     stream…") e mostrava o Wordmark sobre a tela escura — era o flash
+     de "preto + logo" em todo play por resume/direto/busca. Títulos
+     TMDB continuam nascendo false (o efeito lê o opt-in nf.native3). */
+  const [nativeMode, setNativeMode] = useState(isPanelTitle);
   const [nativeState, setNativeState] = useState<"loading" | "ready" | "none">("loading");
   const [nativeSources, setNativeSources] = useState<NativeSource[]>([]);
   /** tudo55 (FALHA 1): o primeiro quadro do NativePlayer já foi
@@ -410,6 +416,17 @@ export function Player({
   useEffect(() => {
     if (picked) setFirstFrame(false);
   }, [picked, season, episode]);
+
+  /* tudo57 (FALHA 3): o <video> de aquecimento do prefetch morre aqui —
+     quando o 1º quadro chegou, o player real já tem o início do vídeo e
+     o aquecimento não precisa mais puxar banda do painel. Antes ele
+     morria no consumo (ou no fechar do modal) e o Player começava o
+     download do zero — o prefetch não adiantava nada no 1º quadro.
+     Também dispara no erro (onError levanta firstFrame): sem quadro, o
+     aquecimento já não serve para este play. */
+  useEffect(() => {
+    if (firstFrame) discardPrefetchMedia();
+  }, [firstFrame]);
 
   /* temporadas efetivas: as da página (TMDB/anime) ou as do painel */
   const allSeasons = seasons.length > 0 ? seasons : panelSeasons;
@@ -2689,7 +2706,13 @@ export function Player({
             `playing` (telemetria dos embeds) continua valendo no caminho
             de embed, onde o logo só aparece com o vídeo pausado. */}
         <AnimatePresence>
-          {!playing && !(picked && nativeActive) && (
+          {/* tudo57 (FALHA 1): títulos do painel NUNCA mostram o logo aqui
+              — o detalhe (picked=false) de um título sem arte ainda
+              exibia o Wordmark no canto sobre a tela escura, e no 1º
+              paint (antes do nativeMode) ele aparecia também no play. O
+              caminho de embed (TMDB) continua igual: logo só com o vídeo
+              pausado. */}
+          {!playing && !isPanelTitle && !(picked && nativeActive) && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

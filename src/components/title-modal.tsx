@@ -19,7 +19,7 @@ import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
 import { useTmdbMeta } from "@/lib/tmdb-client";
 import { findPanelEquivalent } from "@/lib/panel";
-import { discardPrefetchMedia, prefetchPanelStream } from "@/lib/stream-prefetch";
+import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
@@ -91,10 +91,12 @@ function ModalBody({
     });
     return () => {
       alive = false;
-      /* fecha o modal sem tocar: derruba o <video> de aquecimento para
-         parar de puxar banda do painel; a resolução guardada continua
-         valendo se o usuário reabrir o título. */
-      discardPrefetchMedia();
+      /* tudo57 (FALHA 3): NÃO derruba o <video> de aquecimento aqui —
+         fechar o modal é o caminho do play (onClose + router.push): matar
+         o aquecimento no fechar abortava o download do início do vídeo e
+         o Player começava do zero. Ele morre no 1º quadro do Player ou
+         em 30s (MEDIA_TTL); a resolução guardada continua valendo se o
+         usuário reabrir o título. */
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title.slug]);
@@ -413,17 +415,18 @@ function PanelModalBody({
   const { progress } = useStore();
   /* tudo55: o alvo do "Assistir Agora" já é conhecido na abertura (a
      entrada do painel está na mão): resolve o stream agora — filme, ou
-     série no episódio de retomada (senão S01E01) — e aquece o início do
-     vídeo, para o play ser instantâneo no clique. Fecha sem tocar: só
-     derruba o <video> de aquecimento; a resolução guardada continua
-     valendo se o usuário reabrir o título. */
+     série em S01E01 (tudo57: o detalhe toca o 1º episódio, não o de
+     retomada) — e aquece o início do vídeo, para o play ser instantâneo
+     no clique. Fecha sem tocar: o aquecimento vive até o 1º quadro do
+     Player ou 30s; a resolução guardada continua valendo se o usuário
+     reabrir o título. */
   const progressRef = useRef(progress);
   progressRef.current = progress;
   useEffect(() => {
     prefetchPanelStream(entry, progressRef.current);
-    return () => {
-      discardPrefetchMedia();
-    };
+    /* tudo57 (FALHA 3): sem discardPrefetchMedia() no fechar — ver
+       ModalBody: o aquecimento sobrevive à navegação para o player e
+       morre no 1º quadro ou em 30s (MEDIA_TTL). */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.key]);
   const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind });

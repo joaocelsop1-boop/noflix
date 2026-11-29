@@ -30,7 +30,7 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { profile, profiles, setProfile, setSearchOpen, hydrated } = useStore();
-  const { me, loading: meLoading, refresh: refreshMe } = usePanelMe();
+  const { me, loading: meLoading } = usePanelMe();
   const panelUser = me?.loggedIn ? me.user : null;
   /* tudo56: "Entrar" visível só quando se SABE que está deslogado — sem
      o loading, o botão piscaria na barra de quem está logado enquanto o
@@ -335,10 +335,20 @@ export function Navbar() {
                         <button
                           type="button"
                           onClick={() => {
+                            /* tudo57 (3): ao sair, ir DIRETO para /app/login.
+                               Antes era só refreshMe() + router.refresh() —
+                               mas a HomePage é client e só re-checa o login
+                               no mount, então com o catálogo já carregado o
+                               app ficava na /app mostrando os filmes de quem
+                               saiu (só o "Entrar" aparecia na barra). O
+                               replace desmonta a home (nada do catálogo de
+                               quem saiu fica na tela) e o login pede a senha
+                               de novo — o logout no PHP já destruiu a sessão
+                               e apagou o nf_remember, então não há
+                               re-login automático. */
                             void panelLogout().then(() => {
-                              void refreshMe();
                               setMenu(null);
-                              router.refresh();
+                              router.replace(appUrl("/login"));
                             });
                           }}
                           className="rounded-md border border-white/20 px-3 py-1.5 text-xs font-semibold text-white/80 transition hover:border-white/50 hover:text-white"

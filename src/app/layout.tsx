@@ -9,6 +9,7 @@ import { BootIntro } from "@/components/boot-intro";
 import { BootKiller } from "@/components/boot-killer";
 import { ChunkReload } from "@/components/chunk-reload";
 import { getBootPosters } from "@/lib/boot-posters";
+import { phpMe } from "@/lib/php";
 
 export const metadata: Metadata = {
   title: "CinePlus — Assista a séries online, assista a filmes online",
@@ -70,23 +71,40 @@ html,body{background:#141414;color:#fff;margin:0;min-height:100%}
 
 /**
  * tudo55: o splash mostra OS FILMES DE VERDADE para o visitante deslogado.
- * A detecção é só a presença do cookie de sessão do PHP (`PHPSESSID` —
- * o backend usa o nome padrão do PHP, sem session_name próprio; o cookie
- * é HttpOnly, então só o servidor vê — o JS do navegador não consegue).
- * Sem cookie, o visitante com certeza não está logado: o layout busca as
- * capas (getBootPosters) e o BootIntro renderiza o mural atrás da marca.
- * Com cookie, NÃO há busca nenhuma de catálogo e o boot fica exatamente
- * como hoje (preto liso + marca) — o pior caso é um cookie expirado, que
- * só perde o mural no splash e continua vendo as capas na tela de login.
- * Nada aqui chama o backend PHP: a checagem é local e não custa latência.
+ *
+ * tudo57 (1a): a detecção antiga — só a presença do `PHPSESSID` — estava
+ * errada e o mural NUNCA aparecia. O `config.php` dá `session_start()` em
+ * TODA chamada ao PHP, até anônima (`action=me`, `catalog_snapshot`...),
+ * e o PHP é same-origin via o rewrite /php/* — então qualquer visitante
+ * deslogado que já carregou o app carrega um PHPSESSID e o layout pulava
+ * o mural para todo mundo. `PHPSESSID` sozinho não diz nada.
+ * O sinal certo é o `nf_remember`: ele só é emitido no login (tudo55,
+ * `mint_remember_token` em api.php, em todo login bem-sucedido) e apagado
+ * no logout — visitante anônimo nunca o tem. Com ele presente, confirma
+ * com o `phpMe` (chamada interna barata ao PHP, que restaura a sessão
+ * pelo token antes de responder); sem ele, com certeza deslogado e o
+ * mural é buscado sem custo nenhum. Se o PHP estiver fora (`me` null),
+ * fail-open: mostra o mural — são capas públicas do TMDB, nunca o
+ * catálogo de um usuário — e o boot do logado continua igual.
+ * Nada aqui chama o backend PHP quando não há `nf_remember`: a checagem
+ * é local e não custa latência.
  * Custo conhecido: ler cookies() no layout raiz torna todas as rotas
  * dinâmicas (o build passa a mostrar ƒ em vez de ○) — o shell passa a
  * ser renderizado por requisição em vez de servido do cache estático.
  */
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
-  const hasSession = cookieStore.has("PHPSESSID");
-  const bootPosters = hasSession ? [] : await getBootPosters();
+  const hasRemember = cookieStore.has("nf_remember");
+  let loggedIn = false;
+  if (hasRemember) {
+    const cookieHeader = cookieStore
+      .getAll()
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
+    const me = await phpMe(cookieHeader);
+    loggedIn = me?.loggedIn === true;
+  }
+  const bootPosters = loggedIn ? [] : await getBootPosters();
   return (
     <html lang="en" style={{ backgroundColor: "#141414", colorScheme: "dark" }}>
       <head>

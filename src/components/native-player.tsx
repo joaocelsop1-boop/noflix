@@ -215,6 +215,20 @@ export function NativePlayer({
      caía no startAt (ponto do resume inicial) ou no 0. Com a última
      posição conhecida, qualquer recarga retoma exatamente onde parou. */
   const lastKnownTime = useRef(0);
+  /** tudo57 (FALHA 4): posição PRETENDIDA do último seek (±10s, barra,
+      pular intro) — os cliques partem dela, não do currentTime lido na
+      hora. Durante um seek o currentTime pode estar no meio do caminho
+      (ou revertido após falha de Range no proxy): basear o próximo
+      clique nele acumulava erro e até invertia o sentido. Limpa quando o
+      seek pousa (onSeeked/onTime abaixo). */
+  const seekTargetRef = useRef<number | null>(null);
+  /** tudo57 (FALHA 4): quantas vezes o seek já foi reaplicado por ter
+      pousado longe do alvo (máx 1 por clique — nunca corrige em loop). */
+  const seekFixupsRef = useRef(0);
+  /** tudo57 (FALHA 2): quantas vezes a fonte atual já foi recarregada
+     no mesmo endereço (erro de rede no meio do filme) antes de escalar
+     para a próxima fonte. Zera ao trocar de fonte/título e no retry. */
+  const sameSourceRetriesRef = useRef(0);
   const stallRef = useRef({
     lastTime: 0,
     stalledSince: null as number | null,
@@ -338,6 +352,7 @@ export function NativePlayer({
   useEffect(() => {
     setSourceIndex(0);
     setAttempt(0);
+    sameSourceRetriesRef.current = 0;
     /* tudo54: sem quadro do título novo ainda — a arte volta a cobrir o
        <video> até o primeiro quadro renderizar. */
     setHasFrame(false);
@@ -459,15 +474,33 @@ export function NativePlayer({
         if (video && Number.isFinite(video.currentTime)) {
           resumeOverride.current = video.currentTime;
         }
+        sameSourceRetriesRef.current = 0;
         setAttempt(0);
         setSourceIndex(back);
         return;
       }
+      /* tudo57 (FALHA 2): a conexão com o painel/proxy pode morrer no
+         meio do filme (o painel derruba a conexão e o elemento dispara
+         'error'; o stall em 2:44 do Moana 2 foi assim) — reabrir o título
+         provou que uma conexão NOVA toca. Antes, o 1º erro já escalava
+         para o HLS, que o painel não serve para VOD (tudo22): 10s de
+         manifesto morto e tela de erro, sem nunca tentar o MP4 de novo.
+         Agora a fonte atual é recarregada na mesma posição 2x, com uma
+         conexão nova (generation+1), antes de trocar de fonte. O
+         resumeOverride acima já guardou a posição; o transporte retoma
+         nela (ordem: override → última posição conhecida → startAt). */
+      if (sameSourceRetriesRef.current < 2) {
+        sameSourceRetriesRef.current += 1;
+        setGeneration((value) => value + 1);
+        return;
+      }
       if (attempt + 1 < (attempts[sourceIndex]?.length ?? 1)) {
+        sameSourceRetriesRef.current = 0;
         setAttempt(attempt + 1);
         return;
       }
       if (sourceIndex + 1 < playable.length) {
+        sameSourceRetriesRef.current = 0;
         setSourceIndex((index) => index + 1);
         setAttempt(0);
         return;
@@ -735,11 +768,34 @@ export function NativePlayer({
       onTick?.({ current: video.duration || 0, total: video.duration || 0 });
       onEnded?.();
     };
+    /* tudo57 (FALHA 4): o seek terminou longe do alvo (o proxy/painel
+       ou o HLS pousou o vídeo noutro ponto — foi o salto 6:23 → 15:37) —
+       reaplica o alvo UMA vez; se pousar certo (ou a correção já foi
+       usada), limpa o alvo pendente. */
+    const onSeeked = () => {
+      const target = seekTargetRef.current;
+      if (target === null) return;
+      if (Math.abs(video.currentTime - target) > 2 && seekFixupsRef.current < 1) {
+        seekFixupsRef.current += 1;
+        video.currentTime = target;
+        return;
+      }
+      seekTargetRef.current = null;
+    };
     const onTime = () => {
       /* tudo30: marca a última posição conhecida — é ela que o transporte
          usa para retomar se recarregar no meio do filme. */
       if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
         lastKnownTime.current = video.currentTime;
+      }
+      /* tudo57 (FALHA 4): o seek pousou no alvo — o próximo clique pode
+         partir da posição real de novo. Só limpa perto do alvo: longe
+         dele, o alvo pretendido continua valendo para o próximo clique. */
+      if (
+        seekTargetRef.current !== null &&
+        Math.abs(video.currentTime - seekTargetRef.current) < 1.5
+      ) {
+        seekTargetRef.current = null;
       }
       sync();
       const now = Date.now();
@@ -758,6 +814,7 @@ export function NativePlayer({
     video.addEventListener("playing", onPlaying);
     video.addEventListener("volumechange", onVolume);
     video.addEventListener("ended", onEnded);
+    video.addEventListener("seeked", onSeeked);
 
     return () => {
       video.removeEventListener("timeupdate", onTime);
@@ -769,6 +826,7 @@ export function NativePlayer({
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("volumechange", onVolume);
       video.removeEventListener("ended", onEnded);
+      video.removeEventListener("seeked", onSeeked);
     };
   }, [onTick, onEnded, markFirstFrame]);
 
@@ -858,11 +916,14 @@ export function NativePlayer({
 
   /**
    * Mid-playback stall watchdog (tudo20, generalizado no tudo21): se
-   * currentTime congela ~8s enquanto o vídeo deveria tocar, a 1ª vez
-   * recarrega a mesma fonte na última posição; na 2ª trava troca para a
-   * OUTRA fonte (MP4 travou → HLS; HLS travou → não há outra, recarrega).
-   * Até 3 recuperações automáticas, com 15s de cooldown entre elas;
-   * depois disso, mostra a tela de falha.
+   * currentTime congela ~8s enquanto o vídeo deveria tocar, a 1ª e a 2ª
+   * vez recarregam a mesma fonte na última posição (conexão nova — é o
+   * que recupera a trava do painel/proxy, tudo57 FALHA 2); na 3ª trava
+   * troca para a OUTRA fonte (MP4 travou → HLS; HLS travou → não há
+   * outra, recarrega). Até 4 recuperações automáticas, com 15s de
+   * cooldown entre elas; depois disso, mostra a tela de falha. Antes
+   * eram 3 recuperações e a troca para o HLS (morto para VOD) já vinha
+   * na 2ª — o filme morria sem nunca tentar o MP4 de novo.
    */
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -889,13 +950,16 @@ export function NativePlayer({
         return;
       }
       if (now - stallRef.current.stalledSince >= 8_000) {
-        if (stallRef.current.recoveries < 3) {
+        if (stallRef.current.recoveries < 4) {
           stallRef.current.recoveries += 1;
           stallRef.current.stalledSince = null;
           stallRef.current.cooldownUntil = now + 15_000;
-          /* 2ª trava em diante: tenta a OUTRA fonte (segmentada, com
-             retry). Se não houver outra, recarrega a mesma fonte. */
-          if (stallRef.current.recoveries >= 2 && switchStallToNext()) {
+          /* tudo57 (FALHA 2): 3ª trava em diante tenta a OUTRA fonte
+             (segmentada, com retry). Antes era a 2ª — e para VOD do
+             painel o HLS é morto, então a troca só queimava a chance de
+             recarregar o MP4 com uma conexão nova. Se não houver outra,
+             recarrega a mesma fonte. */
+          if (stallRef.current.recoveries >= 3 && switchStallToNext()) {
             return;
           }
           recoverStall();
@@ -977,16 +1041,35 @@ export function NativePlayer({
     else video.pause();
   }, [ensureAudioBoost]);
 
+  /* tudo57 (FALHA 4): o ±10s parte SEMPRE do alvo pretendido, não do
+     currentTime lido na hora — durante um seek (ou com o seek anterior
+     revertido por falha de Range no proxy) o currentTime lido está no
+     meio do caminho: 5 cliques rápidos acumulavam o erro e o −10s até
+     andava para frente (6:23 → 15:37 no teste ao vivo). O alvo persiste
+     até o seek pousar (onSeeked/onTime) — cada clique soma exatamente
+     ±10s a partir dele. O teto superior só vale com duração conhecida:
+     `video.duration || 0` mandava o vídeo para 0:00 quando a duração
+     ainda era NaN (logo após um recarregamento do transporte). */
   const seekBy = useCallback((delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Math.min(Math.max(video.currentTime + delta, 0), video.duration || 0);
+    const base = seekTargetRef.current ?? video.currentTime;
+    if (!Number.isFinite(base)) return;
+    const dur = video.duration;
+    const max = Number.isFinite(dur) && dur > 0 ? dur : Number.POSITIVE_INFINITY;
+    const target = Math.min(Math.max(base + delta, 0), max);
+    seekTargetRef.current = target;
+    seekFixupsRef.current = 0;
+    video.currentTime = target;
   }, []);
 
   const seekTo = useCallback((ratio: number) => {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration)) return;
-    video.currentTime = Math.max(0, Math.min(1, ratio)) * video.duration;
+    const target = Math.max(0, Math.min(1, ratio)) * video.duration;
+    seekTargetRef.current = target;
+    seekFixupsRef.current = 0;
+    video.currentTime = target;
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -1134,6 +1217,8 @@ export function NativePlayer({
     setFailed(false);
     failedRef.current = false;
     resumeOverride.current = null;
+    sameSourceRetriesRef.current = 0;
+    seekTargetRef.current = null;
     stallRef.current = {
       lastTime: 0,
       stalledSince: null,

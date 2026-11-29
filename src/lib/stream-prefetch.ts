@@ -25,8 +25,12 @@ import type { WatchProgress } from "@/components/store";
  *      novamente" (tudo51 K1) sempre re-resolve de verdade.
  *   4. Se a primeira fonte for MP4, um <video> solto (nunca na tela, nunca
  *      com play()) pré-carrega o início do arquivo — aquece a conexão com
- *      o painel/proxy e o cache do navegador. Some sozinho em 30s, quando
- *      o modal fecha ou quando o Player assume.
+ *      o painel/proxy e o cache do navegador. Ele vive até o 1º quadro
+ *      do Player (que o derruba) ou 30s — NUNCA morre no fechar do modal
+ *      nem no consumo: fechar o modal é o caminho do play, e matá-lo ali
+ *      abortava o download do início do vídeo e o Player começava do
+ *      zero (tudo57 FALHA 3 — era por isso que o filme levava 10–18s
+ *      mesmo com o prefetch: a resolução era reusada, o vídeo não).
  *
  * Falha silenciosa, por desenho: sem plano / sem login o /api/stream
  * devolve 403 — o prefetch só some, sem erro na tela e sem tocar no
@@ -106,8 +110,10 @@ export function prefetchStream(params: URLSearchParams): void {
  * Pega a resolução pré-carregada para estes parâmetros, ou null quando não
  * há (nunca houve prefetch, expirou, ou o prefetch falhou). Uso ÚNICO: a
  * entrada é apagada — um segundo consumo (ou o "Tentar novamente") volta
- * a resolver no servidor. Também derruba o <video> de aquecimento: o
- * player real assume a partir daqui.
+ * a resolver no servidor. O <video> de aquecimento NÃO morre aqui
+ * (tudo57 FALHA 3): ele continua baixando o início do vídeo para o
+ * pedido do Player reaproveitar o prefixo em cache — morre no 1º quadro
+ * do Player (player.tsx) ou em 30s (MEDIA_TTL).
  */
 export function consumeStreamPrefetch(
   params: URLSearchParams,
@@ -120,17 +126,20 @@ export function consumeStreamPrefetch(
     return null;
   }
   entries.delete(key);
-  discardPrefetchMedia();
   return entry.promise;
 }
 
 /**
  * Parâmetros EXATOS que o Player vai pedir para este título do painel —
  * mesma montagem do efeito de stream em player.tsx (panel=1&type=&id=;
- * série leva season=&episode=, filme não). Série: o episódio de retomada
- * quando há progresso (2%–95%, mesma regra do startAt do Player), senão
- * S01E01. O `ext` não entra: o catálogo não o traz e o Player só o manda
- * quando a URL já o trouxe.
+ * série leva season=&episode=, filme não). Série: S01E01, não o episódio
+ * de retomada — o prefetch só é consumido pelo fluxo modal → detalhe do
+ * player, e o "Assistir Agora" do detalhe toca o 1º episódio da
+ * temporada (o de retomada só é tocado pelo card "Continuar assistindo",
+ * que navega direto com ?s=&e= e nunca passa pelo modal). Prefetch do
+ * episódio de retomada nunca casava com a chave do Player e morria sem
+ * uso (tudo57 FALHA 3). O `ext` não entra: o catálogo não o traz e o
+ * Player só o manda quando a URL já o trouxe.
  */
 export function panelStreamParams(
   entry: CatalogueEntry,
@@ -143,13 +152,8 @@ export function panelStreamParams(
   params.set("type", type);
   params.set("id", String(id));
   if (type === "series") {
-    const pr = progress[`panel-${type}-${id}`];
-    const resume =
-      pr && pr.percent > 0.02 && pr.percent < 0.95 && pr.season > 0 && pr.episode > 0
-        ? { season: pr.season, episode: pr.episode }
-        : null;
-    params.set("season", String(resume?.season ?? 1));
-    params.set("episode", String(resume?.episode ?? 1));
+    params.set("season", "1");
+    params.set("episode", "1");
   }
   return params;
 }
@@ -196,8 +200,11 @@ function warmMedia(sources: Array<Record<string, unknown>>): void {
   }
 }
 
-/** Derruba o <video> de aquecimento (fecha o modal, consome o prefetch,
- * ou expirou): para de puxar banda do painel na hora. Não apaga a
+/** Derruba o <video> de aquecimento: 1º quadro do Player (player.tsx)
+ * ou expirou (MEDIA_TTL). NÃO chamar no fechar do modal nem no consumo
+ * do prefetch (tudo57 FALHA 3 — ver o ponto 4 do cabeçalho): o
+ * aquecimento tem que sobreviver à navegação modal → player para o
+ * pedido do Player reaproveitar o início já baixado. Não apaga a
  * resolução guardada — ela continua valendo para o Player consumir. */
 export function discardPrefetchMedia(): void {
   if (warmTimer) {

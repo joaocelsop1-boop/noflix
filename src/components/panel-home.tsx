@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { AnimatePresence, motion } from "framer-motion";
+import { createPortal } from "react-dom";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
 import { fetchPanelMe } from "@/lib/panel";
@@ -13,7 +15,7 @@ import { cn } from "@/lib/cn";
 import { Footer } from "@/components/footer";
 import { Navbar } from "@/components/navbar";
 import { ShelfStrip } from "@/components/shelf-strip";
-import { ChevronRightIcon, PlayIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronRightIcon, PlayIcon } from "@/components/icons";
 import { ContinueRow } from "@/components/row";
 import { useStore } from "@/components/store";
 import type { CatalogueEntry } from "@/lib/catalogue";
@@ -315,7 +317,7 @@ export function PanelPosterCard({
      com o PosterCard do TMDB, sempre viu). A retomada ("Continuar
      assistindo", que passa playUrl) continua indo direto para o play,
      no minuto/episódio certo. */
-  const { openPanel } = useStore();
+  const { openPanel, settings } = useStore();
   /* tudo36: só resolve o TMDB quando o card entra na tela — a home
      montava ~200 cards de uma vez e a rajada estourava o limite do TMDB
      (40 req/10s); os 429 viravam null cacheado e a prateleira "Séries"
@@ -408,11 +410,113 @@ export function PanelPosterCard({
     }
     go();
   };
+  /* tudo57 (2): PRÉVIA no hover — o cartão do painel NÃO tinha prévia
+     nenhuma (só o PosterCard do TMDB, em row.tsx, tinha): passar o mouse
+     sobre Moana 2 / Resident Evil na home logada não abria nada. Mesma
+     mecânica do PosterCard: abre com 420 ms de hover (só mouse, só com
+     hoverPreviews ligado), fecha ao rolar/mudar a viewport/sair da tela,
+     nunca cobre o "Assistir Agora" do herói (regra da primeira fileira)
+     e mostra o backdrop NÍTIDO (tudo56 B4), sem borrão. Play toca pelo
+     painel (ou pela URL de retomada, quando há); o chevron abre o
+     detalhe. O modal de detalhe (title-modal.tsx) não muda. */
+  const [hovered, setHovered] = useState(false);
+  const showTimer = useRef<number | null>(null);
+  const hideTimer = useRef<number | null>(null);
+  const [preview, setPreview] = useState<{ left: number; top: number; width: number } | null>(null);
+  const cardRef = useRef<HTMLButtonElement>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    return () => {
+      if (showTimer.current) window.clearTimeout(showTimer.current);
+      if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    };
+  }, []);
+
+  const closePreviewNow = useCallback(() => {
+    if (showTimer.current) window.clearTimeout(showTimer.current);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    setHovered(false);
+  }, []);
+
+  useEffect(() => {
+    if (!hovered) return;
+    const onViewportChange = () => closePreviewNow();
+    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
+    window.addEventListener("resize", onViewportChange);
+    let observer: IntersectionObserver | null = null;
+    const el = cardRef.current;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => !entry.isIntersecting)) closePreviewNow();
+        },
+        { threshold: 0 },
+      );
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener("scroll", onViewportChange, { capture: true });
+      window.removeEventListener("resize", onViewportChange);
+      observer?.disconnect();
+    };
+  }, [hovered, closePreviewNow]);
+
+  const openPreview = useCallback(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width * 1.75, 300), 360, window.innerWidth - 24);
+    const height = width * 1.18;
+    const centered = rect.left + rect.width / 2 - width / 2;
+    const left = Math.min(Math.max(centered, 12), window.innerWidth - width - 12);
+    /* mesma regra do PosterCard (tudo56 B3): só vai para cima quando há
+       folga real acima do card NA viewport (descontando a navbar) E o
+       card não é da primeira fileira — a primeira fileira nasce logo
+       abaixo do herói (80–88svh), então a prévia acima dela cairia por
+       cima da sinopse e do "Assistir Agora". Nos demais casos vai para
+       baixo do card; o clamp vertical garante a prévia inteira na tela. */
+    const NAV_CLEARANCE = 76;
+    const docTop = rect.top + window.scrollY;
+    const firstRow = docTop < window.innerHeight + 120;
+    const above = !firstRow && rect.top - height - 12 >= NAV_CLEARANCE;
+    const top = Math.min(
+      Math.max(above ? rect.top - height + 18 : rect.bottom - 12, 12),
+      Math.max(window.innerHeight - height - 12, 12),
+    );
+    setPreview({ left, top, width });
+    setHovered(true);
+  }, []);
+
+  const scheduleOpen = (event: React.PointerEvent) => {
+    if (event.pointerType !== "mouse" || !settings.hoverPreviews) return;
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    if (showTimer.current) window.clearTimeout(showTimer.current);
+    showTimer.current = window.setTimeout(openPreview, 420);
+  };
+
+  const scheduleClose = () => {
+    if (showTimer.current) window.clearTimeout(showTimer.current);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => setHovered(false), 160);
+  };
+
+  const keepOpen = () => {
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+  };
+
+  const previewBg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
+  const previewPlayUrl = playUrl ?? panelPlayUrl(entry);
+
   return (
     <div ref={inViewRef} className="w-[var(--nf-card-w,186px)] shrink-0 snap-start">
       <button
         type="button"
         aria-label={displayName}
+        ref={cardRef}
+        onPointerEnter={scheduleOpen}
+        onPointerLeave={scheduleClose}
         onPointerDown={onCardPointerDown}
         onPointerUp={onCardPointerUp}
         onPointerCancel={onCardPointerCancel}
@@ -485,10 +589,12 @@ export function PanelPosterCard({
                 <span className="text-[#ffc107]">★</span>
                 {rating.toFixed(1)}
               </span>
-            ) : meta === undefined ? (
-              /* tudo54 (K3): placeholder de espera — ver SearchOverlayMeta. */
-              <span className="animate-pulse text-white/30">★ …</span>
-            ) : null}
+            ) : /* tudo57 (4a): sem placeholder "★ …" pulsando — enquanto o
+              resolve não chega, o lugar da nota fica vazio em vez de um
+              "carregando" visível por segundos. A nota aparece resolvida
+              quando chega (ou some de vez, sem ★, quando não há nota em
+              nenhuma fonte — nunca inventada). */
+            null}
             {year ? <span>· {year}</span> : null}
             <span>· {entry.kind === "series" ? "Série" : "Filme"}</span>
           </p>
@@ -499,6 +605,97 @@ export function PanelPosterCard({
           ) : null}
         </div>
       )}
+
+      {mounted &&
+        createPortal(
+          <AnimatePresence>
+            {hovered && preview && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.92, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                onPointerEnter={keepOpen}
+                onPointerLeave={scheduleClose}
+                style={{ left: preview.left, top: preview.top, width: preview.width }}
+                className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHovered(false);
+                    openPanel(entry);
+                  }}
+                  className="relative block aspect-video w-full overflow-hidden text-left"
+                >
+                  {/* backdrop NÍTIDO (tudo56 B4): arte real, sem blur e sem
+                      scale — o gradiente inferior é só para o texto ficar
+                      legível. Sem arte, o fundo escuro + título continua. */}
+                  {previewBg ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={previewBg}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="absolute inset-0 bg-gradient-to-br from-[#2a2a2a] to-[#111]" />
+                  )}
+                  <span className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/25 to-transparent" />
+                  <span className="relative flex h-full w-full items-end p-3">
+                    <span className="block">
+                      <span className="block font-display text-[19px] leading-tight tracking-wide text-white">
+                        {displayName}
+                      </span>
+                      <span className="mt-1 flex items-center gap-2 text-[10.5px] text-white/70">
+                        {rating ? (
+                          <span className="font-semibold text-[#ffc107]">★ {rating.toFixed(1)}</span>
+                        ) : null}
+                        {year ? <span>{year}</span> : null}
+                        <span>{entry.kind === "series" ? "Série" : "Filme"}</span>
+                      </span>
+                    </span>
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-2 px-3 pb-1 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHovered(false);
+                      router.push(previewPlayUrl);
+                    }}
+                    aria-label={`Play ${displayName}`}
+                    className="grid h-8 w-8 place-items-center rounded-full bg-white text-black transition hover:bg-white/80"
+                  >
+                    <PlayIcon width={14} height={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Mais informações"
+                    onClick={() => {
+                      setHovered(false);
+                      openPanel(entry);
+                    }}
+                    className="ml-auto grid h-8 w-8 place-items-center rounded-full border border-white/40 text-white transition hover:border-white"
+                  >
+                    <ChevronDownIcon width={15} height={15} />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-3 pt-2 text-[11px] text-white/70">
+                  {(meta && meta.genres.length > 0 ? meta.genres : heroGenres(entry)).map((g, i) => (
+                    <span key={g} className="flex items-center gap-2">
+                      {i > 0 && <span className="h-[3px] w-[3px] rounded-full bg-white/40" />}
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -540,10 +737,8 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
             <span className="text-[#ffc107]">★</span>
             {rating.toFixed(1)}
           </span>
-        ) : meta === undefined ? (
-          /* tudo54 (K3): placeholder de espera — ver SearchOverlayMeta. */
-          <span className="animate-pulse text-white/30">★ …</span>
-        ) : null}
+        ) : /* tudo57 (4a): sem placeholder "★ …" — ver PanelPosterCard. */
+        null}
         {year ? <span>· {year}</span> : null}
         <span>· {entry.kind === "series" ? "Série" : "Filme"}</span>
       </p>

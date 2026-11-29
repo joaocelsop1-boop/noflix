@@ -3,6 +3,7 @@ import "server-only";
 import { buildCatalogue, type CatalogueEntry } from "@/lib/catalogue";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
+import { TMDB_API_KEY, isBearerToken } from "@/lib/tmdb-key";
 
 /**
  * Capas reais para o mural do splash (#nf-boot) — tudo55.
@@ -25,18 +26,95 @@ import { cleanTitle } from "@/lib/title-clean";
  *
  * Fail open: sem chave TMDB, TMDB fora, catálogo frio ou qualquer erro →
  * [] e o boot fica o preto de sempre, sem travar a carga. O orçamento é
- * 300ms: o memo quente resolve em microssegundos, então qualquer espera
- * real significa catálogo frio — esperar mais só atrasaria a primeira
- * tinta à toa. Só chama quem está deslogado (o layout nem chama isto
- * quando há cookie de sessão).
+ * em dois estágios (tudo57): 300 ms para o memo quente, e se ele não
+ * entregar, mais 700 ms para o caminho rápido de uma página do TMDB —
+ * o memo quente resolve em microssegundos, então qualquer espera real
+ * significa catálogo frio, e o caminho rápido resolve com 2 chamadas
+ * em vez da varredura completa. Só chama quem está deslogado (o layout
+ * nem chama isto quando há sessão confirmada).
  */
 
 /** Quantos títulos da prateleira entram na base do mural (igual ao login). */
 const BOOT_BASE_COUNT = 24;
 /** Quantas capas o mural mostra no máximo. */
 const BOOT_POSTER_COUNT = 20;
-/** Quanto o splash pode esperar pelo catálogo antes de desistir (fail open). */
+/** Quanto o splash pode esperar pelo catálogo em memória antes de desistir. */
 const BOOT_CATALOGUE_BUDGET_MS = 300;
+/** Orçamento do caminho rápido (uma página do TMDB) quando o memo está frio. */
+const BOOT_FAST_BUDGET_MS = 700;
+
+const TMDB_ENDPOINT = "https://api.themoviedb.org/3";
+const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
+
+function tmdbKey(): string {
+  return (process.env.TMDB_API_KEY ?? process.env.NEXT_PUBLIC_TMDB_API_KEY ?? TMDB_API_KEY ?? "").trim();
+}
+
+function withBudget<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+type TmdbListItem = {
+  id?: number;
+  title?: string;
+  name?: string;
+  poster_path?: string | null;
+};
+
+async function tmdbList(path: string, params: Record<string, string>): Promise<TmdbListItem[]> {
+  const credential = tmdbKey();
+  if (!credential) return [];
+  try {
+    const url = new URL(`${TMDB_ENDPOINT}${path}`);
+    url.searchParams.set("language", "en-US");
+    url.searchParams.set("include_adult", "false");
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (isBearerToken(credential)) headers.authorization = `Bearer ${credential}`;
+    else url.searchParams.set("api_key", credential);
+    const res = await fetch(url.toString(), { headers, next: { revalidate: 21_600 } });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { results?: TmdbListItem[] };
+    return (json.results ?? []).filter((item) => item?.id && (item.title || item.name) && item.poster_path);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * tudo57 (1b): caminho RÁPIDO para o mural quando o memo do catálogo
+ * está frio. O buildCatalogue a frio varre até 220 páginas × ~23 fontes
+ * do TMDB (segundos) e estourava o orçamento de 300 ms em TODA visita
+ * após deploy/restart — o mural nunca aparecia. Aqui são só DUAS chamadas
+ * em paralelo (descoberta popular + busca "Moana" para fixar Moana/Moana 2
+ * em primeiro, igual ao login) e o Data Cache do Next (revalidate 6h)
+ * deixa as próximas visitas instantâneas mesmo com o memo vazio. Uma
+ * página de descoberta (20 títulos) + a busca bastam para as 20 capas.
+ */
+async function fetchTopPosters(): Promise<string[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const [popular, moana] = await Promise.all([
+    tmdbList("/discover/movie", {
+      sort_by: "popularity.desc",
+      "vote_count.gte": "50",
+      "primary_release_date.lte": today,
+      page: "1",
+    }),
+    tmdbList("/search/movie", { query: "Moana", page: "1" }),
+  ]);
+  const entries: CatalogueEntry[] = [...moana, ...popular].map((item) => ({
+    key: `movie-${item.id}`,
+    tmdbId: item.id ?? 0,
+    kind: "movie" as const,
+    name: item.title ?? item.name ?? "",
+    poster: item.poster_path ? `${TMDB_POSTER}${item.poster_path}` : undefined,
+    genres: [],
+  }));
+  return pickBootPosters(entries);
+}
 
 /**
  * Varredura em andamento, compartilhada: sem isto, cada render do layout
@@ -105,17 +183,22 @@ function pickBootPosters(all: CatalogueEntry[]): string[] {
   return urls;
 }
 
-/** Capas do mural do splash, ou [] quando não há o que mostrar (fail open). */
+/** Capas do mural do splash, ou [] quando não há o que mostrar (fail open).
+ *
+ * tudo57 (1b): o memo quente resolve em microssegundos, mas a frio o
+ * buildCatalogue leva segundos — antes, o orçamento único de 300 ms
+ * desistia e o splash ficava preto em toda visita pós-deploy. Agora o
+ * memo tem 300 ms e, se não entregar, o caminho rápido (uma página do
+ * TMDB) tem mais 700 ms. Pior caso: ~1 s a mais no TTFB só no servidor
+ * frio; no servidor quente, continua instantâneo. */
 export async function getBootPosters(): Promise<string[]> {
   try {
-    const entries = await Promise.race([
-      catalogueSoon(),
-      new Promise<CatalogueEntry[]>((resolve) =>
-        setTimeout(() => resolve([]), BOOT_CATALOGUE_BUDGET_MS),
-      ),
-    ]);
-    if (entries.length === 0) return [];
-    return pickBootPosters(entries);
+    const fromMemo = await withBudget(catalogueSoon(), BOOT_CATALOGUE_BUDGET_MS, [] as CatalogueEntry[]);
+    if (fromMemo.length > 0) {
+      const posters = pickBootPosters(fromMemo);
+      if (posters.length > 0) return posters;
+    }
+    return await withBudget(fetchTopPosters(), BOOT_FAST_BUDGET_MS, [] as string[]);
   } catch {
     return [];
   }

@@ -105,16 +105,10 @@ function SearchOverlayMeta({
     <span ref={inViewRef}>
       {rating ? (
         <span className="font-semibold text-[#ffc107]">★ {rating.toFixed(1)} · </span>
-      ) : meta === undefined ? (
-        /* tudo54 (K3): enquanto o resolve preguiçoso não chega, o card
-           nascia sem ★ e sem ano (na 1ª busca de "Moana 2" o card
-           aparecia pelado e só ganhava ★ nas execuções seguintes, com o
-           cache do cliente já quente). O placeholder marca "carregando"
-           no mesmo lugar, em vez de parecer que falta nota — quando o
-           resolve volta sem match (meta null), some e fica o estado
-           honesto (sem ★). Nunca inventa nota: é só o estado de espera. */
-        <span className="animate-pulse text-white/30">★ … · </span>
-      ) : null}
+      ) : /* tudo57 (4a): sem placeholder "★ …" pulsando — ver PanelPosterCard.
+          Quando o resolve volta sem match (meta null), fica o estado honesto
+          (sem ★). Nunca inventa nota: é só o estado de espera, agora vazio. */
+      null}
       {year ? `${year} · ` : ""}
       {entry.kind === "series" ? "Série" : "Filme"}
       {suffix ?? ""}

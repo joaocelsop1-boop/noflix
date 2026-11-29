@@ -91,6 +91,7 @@ export default async function PlayPage({
     let panelYear: number | undefined;
     let panelDuration: number | undefined;
     let panelPlot: string | undefined;
+    let panelCover: string | undefined;
     let panelGenres: Genre[] = [];
     let similarCategory: string | undefined;
     const cookieHeader = (await cookies()).toString();
@@ -123,6 +124,14 @@ export default async function PlayPage({
         if (typeof metaInfo.plot === "string" && metaInfo.plot.trim()) {
           panelPlot = metaInfo.plot.trim();
         }
+        /* tudo57 (FALHA 1): a capa do painel vira a arte do player quando
+           o TMDB é pulado (resume/direto) ou não resolve — sem ela, o
+           overlay do player nascia sem imagem (só gradiente + spinner) e
+           a tela parecia "preto + logo". O fetch já roda aqui de qualquer
+           jeito; a capa só não era aproveitada. */
+        if (typeof metaInfo.cover === "string" && metaInfo.cover.trim()) {
+          panelCover = metaInfo.cover.trim();
+        }
         if (typeof metaInfo.genre === "string" && metaInfo.genre.trim()) {
           panelGenres = metaInfo.genre
             .split(",")
@@ -150,6 +159,12 @@ export default async function PlayPage({
         if (relYear && relYear >= 1900 && relYear <= 2100) panelYear = relYear;
         if (typeof metaInfo.plot === "string" && metaInfo.plot.trim()) {
           panelPlot = metaInfo.plot.trim();
+        }
+        /* tudo57 (FALHA 1): idem o filme — a capa do painel alimenta a
+           arte do player quando o TMDB não resolve (ex.: Lei e Ordem
+           Toronto, que o TMDB casa errado e o ano-gate rejeita). */
+        if (typeof metaInfo.cover === "string" && metaInfo.cover.trim()) {
+          panelCover = metaInfo.cover.trim();
         }
         if (typeof metaInfo.genre === "string" && metaInfo.genre.trim()) {
           panelGenres = metaInfo.genre
@@ -222,8 +237,8 @@ export default async function PlayPage({
         seasons={[]}
         episodePicked={Boolean(query.s || query.e || query.resume === "1")}
         artwork={{
-          poster: meta?.poster,
-          backdrop: meta?.backdrop,
+          poster: meta?.poster ?? panelCover,
+          backdrop: meta?.backdrop ?? panelCover,
         }}
         similarCategory={similarCategory}
         similarGenre={similarGenre}

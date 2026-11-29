@@ -30,6 +30,18 @@ export function ShelfStrip({
   const [pages, setPages] = useState({ count: 1, index: 0 });
   const drag = useRef({ active: false, startX: 0, startLeft: 0, moved: 0 });
   const swallowClick = useRef(false);
+  const winListeners = useRef<{
+    move: (e: PointerEvent) => void;
+    up: () => void;
+  } | null>(null);
+  /* tudo57 (4b): listeners do arrasto na window, guardados aqui para
+     remover no fim. O card faz setPointerCapture no pointerdown (tudo55)
+     e o pointermove passa a ser entregue ao botão — o handler do
+     scroller nem sempre recebe os movimentos e o arrasto não rolava
+     nada visível. Na window os eventos chegam de qualquer jeito (a
+     captura só muda o alvo, o borbulhamento até a window continua), então
+     o arrasto rola a fileira de verdade mesmo com o ponteiro capturado
+     pelo card. O toque continua nativo (swipe do navegador). */
 
   const measure = useCallback(() => {
     const el = scroller.current;
@@ -76,6 +88,21 @@ export function ShelfStrip({
     drag.current = { active: true, startX: event.clientX, startLeft: el.scrollLeft, moved: 0 };
     el.style.scrollSnapType = "none";
     el.style.scrollBehavior = "auto";
+    /* tudo57 (4b): o movimento é escutado na window (ver comentário no
+       topo) — o card captura o ponteiro e o onPointerMove do scroller
+       pode não receber nada. */
+    const onWinMove = (e: PointerEvent) => {
+      const state = drag.current;
+      if (!state.active || !el || e.pointerType === "touch") return;
+      const dx = e.clientX - state.startX;
+      state.moved = Math.max(state.moved, Math.abs(dx));
+      if (state.moved > 4) el.scrollLeft = state.startLeft - dx;
+    };
+    const onWinUp = () => endDrag();
+    window.addEventListener("pointermove", onWinMove, { passive: true });
+    window.addEventListener("pointerup", onWinUp);
+    window.addEventListener("pointercancel", onWinUp);
+    winListeners.current = { move: onWinMove, up: onWinUp };
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -88,6 +115,13 @@ export function ShelfStrip({
   };
 
   const endDrag = () => {
+    const listeners = winListeners.current;
+    winListeners.current = null;
+    if (listeners) {
+      window.removeEventListener("pointermove", listeners.move);
+      window.removeEventListener("pointerup", listeners.up);
+      window.removeEventListener("pointercancel", listeners.up);
+    }
     const el = scroller.current;
     const state = drag.current;
     if (!state.active) return;
