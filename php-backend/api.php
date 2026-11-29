@@ -942,7 +942,7 @@ switch ($action) {
             ]);
             break;
         }
-        $pdo->prepare("INSERT INTO orders (user_id, plan_id, amount, status, gateway) VALUES (?, ?, ?, 'pending', ?)")->execute([$user['id'], $planId, $plan['price'], $gw]);
+        $pdo->prepare("INSERT INTO orders (user_id, plan_id, amount, status, gateway, payment_url) VALUES (?, ?, ?, 'pending', ?, '')")->execute([$user['id'], $planId, $plan['price'], $gw]);
         $orderId = (int)$pdo->lastInsertId();
         if ($gw === 'manual') {
             // Pix fixo: o cliente paga com o QR/copia-e-cola do admin e o

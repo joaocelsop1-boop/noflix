@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `pix_qr_url` TEXT,
   `gateway` VARCHAR(20) NOT NULL DEFAULT '',
   `gateway_ref` VARCHAR(100) NOT NULL DEFAULT '',
-  `payment_url` TEXT NOT NULL,
+  `payment_url` TEXT NULL,
   `gateway_checked_at` DATETIME DEFAULT NULL,
   `status` ENUM('pending', 'approved', 'cancelled') DEFAULT 'pending',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
