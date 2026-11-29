@@ -25,8 +25,8 @@ function SupportFloat() {
      (z-80) e cobre o botão de fechar / o play. O estado vem da store,
      não só do pathname: o player vive em rota (/play, /watch), mas o
      modal abre sem trocar a rota. */
-  const { activeSlug, searchOpen } = useStore();
-  const modalOpen = Boolean(activeSlug) || searchOpen;
+  const { activeSlug, activePanel, searchOpen } = useStore();
+  const modalOpen = Boolean(activeSlug || activePanel) || searchOpen;
   /* tudo32: some no player e em tela cheia (ver isSupportFloatHidden). */
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => {

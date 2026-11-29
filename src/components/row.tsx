@@ -16,6 +16,7 @@ import {
   ThumbUpIcon,
 } from "@/components/icons";
 import { useStore } from "@/components/store";
+import { findPanelEquivalent } from "@/lib/panel";
 import { getTitle, shortMeta, topTen } from "@/lib/catalog";
 import type { Row as RowType, Title } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -317,7 +318,27 @@ export function PosterCard({
                 <div className="flex items-center gap-2 px-3 pb-1 pt-3">
                   <button
                     type="button"
-                    onClick={() => router.push(appUrl(`/watch/${title.kind}/${title.slug}`))}
+                    /* tudo51 (A3): igual ao Play do modal TMDB — o /watch/...
+                       redireciona para /browse e o botão não tocava nada.
+                       Busca o equivalente no painel e toca por lá; sem
+                       equivalente, avisa e NÃO navega. */
+                    onClick={() => {
+                      void findPanelEquivalent(title.name).then((entry) => {
+                        if (!entry) {
+                          toast("Este título não está no seu servidor");
+                          return;
+                        }
+                        const type = entry.panel?.type ?? entry.kind;
+                        const id = entry.panel?.id ?? entry.tmdbId;
+                        const yearParam = entry.year ? `&year=${entry.year}` : "";
+                        const resumeParam = type === "movie" ? "&resume=1" : "";
+                        router.push(
+                          appUrl(
+                            `/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(entry.name)}${yearParam}${resumeParam}`,
+                          ),
+                        );
+                      });
+                    }}
                     aria-label={`Play ${title.name}`}
                     className="grid h-8 w-8 place-items-center rounded-full bg-white text-black transition hover:bg-white/80"
                   >

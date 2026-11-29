@@ -117,7 +117,10 @@ export function Navbar() {
 
         <ul className="hidden items-center gap-5 text-[13.5px] xl:gap-6 lg:flex">
           {links.map((link) => {
-            const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+            const active =
+              link.href === appUrl("/")
+                ? pathname === "/" || pathname === appUrl("/")
+                : pathname.startsWith(link.href);
             return (
               <li key={link.href}>
                 <Link
@@ -206,8 +209,13 @@ export function Navbar() {
                         type="button"
                         onClick={() => {
                           setMenu(null);
-                          const type = t.panel?.type ?? t.kind;
-                          const id = t.panel?.id ?? t.tmdbId;
+                          /* tudo51 (M4): só monta URL de painel quando o
+                             item TEM painel — sem ele, o id seria um tmdbId
+                             e o play pediria ao painel um stream_id que não
+                             existe. Sem painel, não navega. */
+                          if (!t.panel) return;
+                          const type = t.panel.type;
+                          const id = t.panel.id;
                           router.push(
                             // tudo22: leva o ano do catálogo na URL (ver panel-home).
                             appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(t.name)}${t.year ? `&year=${t.year}` : ""}`),
@@ -288,6 +296,10 @@ export function Navbar() {
                             <span className="font-semibold text-white">
                               {formatDateBR(panelUser.expires_at)}
                             </span>
+                            {/* tudo51 (B5): nº de telas do plano (me.plan.screens,
+                                fallback 1) — decisão do usuário: Anual 2,
+                                Mensal 1, Quinzenal 1. */}
+                            {` · ${me?.plan?.screens ?? 1} ${(me?.plan?.screens ?? 1) === 1 ? "tela" : "telas"}`}
                           </>
                         ) : (
                           "Sem plano ativo"

@@ -752,7 +752,24 @@ export function Player({
     });
 
     void fetch(apiUrl(`/api/stream?${params.toString()}`))
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        /* tudo51 (B1): o ramo TMDB de /api/stream agora exige plano — 403
+           vira gate (ou sessão encerrada), igual ao ramo do painel. */
+        if (res.status === 403) {
+          const data = (await res.json().catch(() => null)) as {
+            reason?: string;
+          } | null;
+          if (alive && data?.reason === "session-ended") {
+            setSessionEnded(true);
+          } else if (alive && data?.reason === "plan-required") {
+            setPlanBlocked(
+              "Este conteúdo precisa de um plano ativo. Ative um plano para assistir.",
+            );
+          }
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
       .then((data: { ok?: boolean; sources?: NativeSource[] } | null) => {
         if (!alive) return;
         const sources = data?.sources ?? [];
@@ -793,11 +810,12 @@ export function Player({
     // legacy keys are deliberately ignored so everyone lands on frameXTV
   }, [title]);
 
-  /* gate de plano para títulos do painel: só bloqueia quando /api/panel/me
-     responde canWatch=false. Sem resposta (rota ainda inexistente, rede
-     fora), não bloqueia — o stream 403 continua sendo o guarda final. */
+  /* tudo51 (B1): gate de plano para TODOS os títulos — antes só rodava
+     para títulos do painel (`if (!isPanelTitle) return;`) e um título
+     TMDB por URL direta tocava via embed sem plano. Sem resposta (rota
+     ainda inexistente, rede fora), não bloqueia — o stream 403 continua
+     sendo o guarda final. */
   useEffect(() => {
-    if (!isPanelTitle) return;
     let alive = true;
     void fetchPanelMe().then((me) => {
       if (!alive || !me) return;
@@ -810,7 +828,7 @@ export function Player({
     return () => {
       alive = false;
     };
-  }, [isPanelTitle]);
+  }, []);
 
   /* tudo29: o botão "Avisar que não funcionou" só aparece quando o dono
      configurou o Telegram no admin (me.report_broken) E o cliente está
@@ -1093,10 +1111,20 @@ export function Player({
       setEpisode(e);
       setMenu(false);
       if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", appUrl(`/watch/series/${title.slug}?s=${s}&e=${e}`));
+        /* tudo51 (A2): a URL real do player — antes reescrevia para
+           /watch/series/..., que redireciona para /browse e o refresh
+           perdia o episódio. */
+        const playUrl = isPanelTitle
+          ? appUrl(
+              `/play/0?panel=1&type=series&id=${title.panel?.id}&title=${encodeURIComponent(title.name)}&s=${s}&e=${e}`,
+            )
+          : appUrl(
+              `/play/${title.tmdbId}?kind=series&title=${encodeURIComponent(title.name)}&s=${s}&e=${e}`,
+            );
+        window.history.replaceState(null, "", playUrl);
       }
     },
-    [title.slug],
+    [title.slug, title.tmdbId, title.name, title.panel?.id, isPanelTitle],
   );
 
   /** escolha no seletor (antes de tocar): vai para o episódio e libera o play */
@@ -1681,7 +1709,12 @@ export function Player({
         </div>
       )}
 
-      {nativeActive && nativeState === "loading" && (
+      {/* tudo51 (B4): o overlay só aparece quando o episódio/filme já foi
+          escolhido (picked) — antes ele nascia com nativeState "loading"
+          mesmo sem nenhuma requisição de stream (picked=false) e o 1º
+          clique do "Assistir Agora" ficava preso em "Buscando o stream…"
+          para sempre. */}
+      {picked && nativeActive && nativeState === "loading" && (
         <div className="absolute inset-0 overflow-hidden">
           {/* tudo25: a imagem grande do filme atrás do spinner — o player
               nasce da imagem, nunca de uma tela preta. */}
@@ -1746,6 +1779,19 @@ export function Player({
           }}
           onNext={nextEp ? () => goTo(nextEp.season, nextEp.episode) : undefined}
           nextLabel={nextEp ? nextEpisodeLabel : undefined}
+          /* tudo51 (K1): "Tentar novamente" re-resolve o stream (/api/stream
+             de novo, com episódio/extensão) em vez de reiniciar o <video>
+             nas mesmas URLs mortas — o mesmo que o botão da tela "painel
+             sem stream" já fazia. Só para títulos do painel. */
+          onRetry={
+            isPanelTitle
+              ? () => {
+                  setNativeState("loading");
+                  setPanelError(null);
+                  setPanelRetry((n) => n + 1);
+                }
+              : undefined
+          }
           onError={() => {
             /* títulos do painel não têm embed de reserva (tmdbId 0) — fica
                no player próprio e o NativePlayer mostra o "Tentar novamente" */

@@ -18,6 +18,7 @@ import { panelPlayUrl } from "@/components/panel-home";
 import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
 import { useTmdbMeta } from "@/lib/tmdb-client";
+import { findPanelEquivalent } from "@/lib/panel";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
@@ -29,7 +30,6 @@ import {
   similarTo,
 } from "@/lib/catalog";
 import { cn } from "@/lib/cn";
-import { appUrl } from "@/lib/paths";
 
 export function TitleModal() {
   const { activeSlug, openTitle, activePanel, openPanel } = useStore();
@@ -83,17 +83,23 @@ function ModalBody({
 
   const current = seasons.find((s) => s.number === season) ?? seasons[0];
 
+  /* tudo51 (A3): o Play do catálogo curado (TMDB) ia para /watch/...,
+     que redireciona tudo para /browse — o botão não tocava nada. Agora
+     busca o equivalente no painel e toca por lá; sem equivalente, avisa
+     e NÃO navega. Série abre o episódio tocado (?s=&e=); filme pula o
+     detalhe (panelPlayUrl já leva &resume=1). */
   const play = (opts?: { season?: number; episode?: number }) => {
     const s = opts?.season ?? 1;
     const e = opts?.episode ?? 1;
-    onClose();
-    router.push(
-      appUrl(
-        title.kind === "series"
-          ? `/watch/series/${title.slug}?s=${s}&e=${e}`
-          : `/watch/movie/${title.slug}`,
-      ),
-    );
+    void findPanelEquivalent(title.name).then((entry) => {
+      if (!entry) {
+        toast("Este título não está no seu servidor");
+        return;
+      }
+      const url = panelPlayUrl(entry);
+      onClose();
+      router.push(title.kind === "series" ? `${url}&s=${s}&e=${e}` : url);
+    });
   };
 
   return (

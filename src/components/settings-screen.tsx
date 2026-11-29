@@ -8,6 +8,8 @@ import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { DeveloperPanel } from "@/components/developer-panel";
 import { ensureDefaultProfile, useStore } from "@/components/store";
+import { usePanelMe } from "@/lib/use-panel-me";
+import { formatDateBR } from "@/lib/panel";
 import { ACCENTS, MATURITY, type MaturityLevel } from "@/lib/avatars";
 import { PLAYERS, QUALITIES } from "@/lib/players";
 import { cn } from "@/lib/cn";
@@ -29,11 +31,20 @@ export function SettingsScreen() {
   const router = useRouter();
   const { settings, updateSettings, resetSettings } = useStore();
   const [tab, setTab] = useState<TabId>((params.get("tab") as TabId) ?? "profile");
+  /* tudo51 (M3): a aba Desenvolvedor só existe para admin — o `me` do PHP
+     traz user.role; sem ele, ninguém é admin (fail-closed). */
+  const { me } = usePanelMe();
+  const isAdmin = me?.user?.role === "admin";
+  const visibleTabs = TABS.filter((t) => t.id !== "developer" || isAdmin);
 
   useEffect(() => {
     const fromUrl = params.get("tab") as TabId | null;
     if (fromUrl && TABS.some((t) => t.id === fromUrl)) setTab(fromUrl);
   }, [params]);
+
+  useEffect(() => {
+    if (tab === "developer" && me && !isAdmin) setTab("profile");
+  }, [tab, me, isAdmin]);
 
   const select = (id: TabId) => {
     setTab(id);
@@ -58,7 +69,7 @@ export function SettingsScreen() {
 
           <div className="mt-6 grid gap-6 lg:grid-cols-[220px_1fr]">
             <nav className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:px-0">
-              {TABS.map((entry) => (
+              {visibleTabs.map((entry) => (
                 <button
                   key={entry.id}
                   type="button"
@@ -80,7 +91,7 @@ export function SettingsScreen() {
               {tab === "appearance" && <AppearancePanel />}
               {tab === "playback" && <PlaybackPanel />}
               {tab === "privacy" && <PrivacyPanel />}
-              {tab === "developer" && <DeveloperPanel />}
+              {tab === "developer" && isAdmin && <DeveloperPanel />}
               {tab === "about" && <AboutPanel />}
             </div>
           </div>
@@ -139,6 +150,7 @@ function ProfilesPanel() {
 
   return (
     <div className="space-y-5">
+      <PlanPanel />
       <Panel title="Este perfil" hint="Seu nome, personagem e o que você pode assistir.">
         <div className="flex flex-col gap-5 sm:flex-row">
           <ProfileAvatar
@@ -283,6 +295,52 @@ function ProfilesPanel() {
         </div>
       </Panel>
     </div>
+  );
+}
+
+/* tudo51 (M1): "Seu plano" — só o menu da conta mostrava o plano; as
+   Configurações não mostravam nada. Reutiliza usePanelMe() + validade
+   formatada + link para /planos. */
+function PlanPanel() {
+  const { me } = usePanelMe();
+  const user = me?.loggedIn ? me.user : null;
+  const screens = me?.plan?.screens ?? 1;
+  return (
+    <Panel title="Seu plano" hint="Plano ativo no painel CinePlus.">
+      {user ? (
+        <div className="space-y-1 text-[13px] leading-relaxed text-white/70">
+          <p>
+            {user.plan_name ? (
+              <>
+                Plano <span className="font-semibold text-white">{user.plan_name}</span>
+                {` · ${screens} ${screens === 1 ? "tela" : "telas"}`}
+              </>
+            ) : (
+              "Sem plano ativo"
+            )}
+          </p>
+          {user.expires_at && (
+            <p>
+              Válido até{" "}
+              <span className="font-semibold text-white">{formatDateBR(user.expires_at)}</span>
+            </p>
+          )}
+          <Link
+            href={appUrl("/planos")}
+            className="mt-2 inline-block rounded-md btn-neon px-4 py-2 text-[12.5px] font-bold transition"
+          >
+            Ver planos
+          </Link>
+        </div>
+      ) : (
+        <p className="text-[13px] text-white/55">
+          Entre com sua conta para ver seu plano.{" "}
+          <Link href={appUrl("/login")} className="text-[var(--nf-accent)] hover:underline">
+            Entrar
+          </Link>
+        </p>
+      )}
+    </Panel>
   );
 }
 
@@ -617,9 +675,10 @@ function PrivacyPanel() {
 
       <Panel title="Privacidade em resumo">
         <ul className="space-y-1.5 text-[12.5px] leading-relaxed text-white/55">
-          <li>· No accounts, no passwords, no advertising trackers.</li>
+          {/* tudo51 (M2): o texto antigo era falso — o app TEM conta e senha. */}
+          <li>· Sua conta e seu plano ficam no painel CinePlus; perfis, Minha Lista e progresso ficam neste aparelho.</li>
           <li>· Profiles, My List and progress live in your browser; cloud sync is optional.</li>
-          <li>· Playback is handled by third-party embeds — they see your IP, we don&apos;t.</li>
+          <li>· A reprodução dos títulos do seu servidor usa o player CinePlus; títulos de demonstração usam players de terceiros — eles veem seu IP, nós não.</li>
           <li>
             · Read the{" "}
             <Link href={appUrl("/privacy")} className="text-[var(--nf-accent)] hover:underline">
@@ -652,7 +711,8 @@ function AboutPanel() {
       <Panel title="CinePlus" hint="Um front-end de streaming feito com Next.js, TMDB e players de terceiros.">
         <p className="text-[13px] leading-relaxed text-white/55">
           A CinePlus não hospeda nenhum vídeo. É um catálogo e um player: artes e metadados
-          vêm do TMDB, e a reprodução acontece dentro de players incorporados operados por terceiros. Se
+          vêm do TMDB, e a reprodução dos títulos do seu servidor usa o player CinePlus
+          (títulos de demonstração usam players de terceiros). Se
           gostar de algo que encontrar aqui, assista no serviço que o produziu.
         </p>
         <p className="mt-3 text-[11.5px] text-white/30">

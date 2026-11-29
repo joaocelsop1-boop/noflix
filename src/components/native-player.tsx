@@ -73,6 +73,10 @@ export function NativePlayer({
   nextLabel,
   isPanel = false,
   poster,
+  /** tudo51 (K1): re-resolver o stream no servidor (o pai re-chama
+   * /api/stream) — sem ele, o "Tentar novamente" só reiniciava o <video>
+   * nas mesmas URLs mortas. Só títulos do painel usam. */
+  onRetry,
   /** tudo29: dados do título para o botão "Avisar que não funcionou" —
    * só aparece na tela de erro de reprodução, e só quando o dono
    * configurou o Telegram no admin (enabled=true). */
@@ -92,6 +96,8 @@ export function NativePlayer({
   nextLabel?: string;
   /** título do painel: sem servidor de reserva (não há embed) */
   isPanel?: boolean;
+  /** tudo51 (K1): re-resolver o stream no servidor antes de tentar de novo */
+  onRetry?: () => void;
   report?: (ReportBrokenInfo & { enabled: boolean }) | null;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -400,9 +406,12 @@ export function NativePlayer({
            the element itself has to tell us when a source is dead */
         mediaErrorHandler = () => escalate();
         video.addEventListener("error", mediaErrorHandler);
+        /* tudo51 (K1): 1º timeout do MP4 25s -> 14s — o arquivo morto do
+           painel segurava o usuário ~50s (25s MP4 + 25s HLS) antes do
+           erro; agora escala para o HLS bem antes. */
         stalls.src = window.setTimeout(() => {
           if (video.readyState < 2) escalate();
-        }, 25_000);
+        }, 14_000);
         video.addEventListener(
           "playing",
           () => {
@@ -995,8 +1004,14 @@ export function NativePlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [failed, poke, seekBy, toggle, toggleFullscreen, toggleMute]);
 
-  /** start the whole chain again — sources change, tokens expire, CDNs blink */
+  /** start the whole chain again — sources change, tokens expire, CDNs blink.
+   * tudo51 (K1): com onRetry (títulos do painel), re-resolve o stream no
+   * servidor em vez de só reiniciar o <video> nas mesmas URLs mortas. */
   const retryAll = useCallback(() => {
+    if (onRetry) {
+      onRetry();
+      return;
+    }
     nextFired.current = false;
     setFailed(false);
     failedRef.current = false;
@@ -1011,7 +1026,7 @@ export function NativePlayer({
     setSourceIndex(0);
     setAttempt(0);
     setGeneration((value) => value + 1);
-  }, []);
+  }, [onRetry]);
 
   /**
    * One surface for taps: a second tap inside 320ms on the left/right third is

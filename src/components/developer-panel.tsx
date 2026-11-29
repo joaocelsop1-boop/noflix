@@ -17,7 +17,7 @@ type Check = {
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const REPO = "sdlksdsf/Movie";
+const REPO = "joaocelsop1-boop/noflix";
 
 const initial: Check[] = [
   { id: "tmdb", label: "TMDB API", detail: "Catálogo, arte, trailers", status: "idle" },

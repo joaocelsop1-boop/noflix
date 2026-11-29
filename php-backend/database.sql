@@ -18,8 +18,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `mp_access_token` VARCHAR(255) NOT NULL DEFAULT '',
   `pix_key` VARCHAR(255) NOT NULL DEFAULT '',
   `payment_gateway` VARCHAR(20) NOT NULL DEFAULT 'mp',
-  `pix_fixed_code` TEXT NOT NULL,
-  `pix_fixed_qr` TEXT NOT NULL,
+  `pix_fixed_code` TEXT NULL,
+  `pix_fixed_qr` TEXT NULL,
   `pix_beneficiary` VARCHAR(120) NOT NULL DEFAULT '',
   `lynx_api_key` VARCHAR(255) NOT NULL DEFAULT '',
   `lynx_webhook_secret` VARCHAR(255) NOT NULL DEFAULT '',
@@ -40,8 +40,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
-INSERT INTO `settings` (`id`, `sigma_url`, `sigma_username`, `sigma_password`, `site_name`, `affiliate_percent`, `trial_hours`)
-VALUES (1, 'http://seuservidor.com:8080', 'demo_user', 'demo_pass', 'CinePlus', 10, 3)
+INSERT INTO `settings` (`id`, `sigma_url`, `sigma_username`, `sigma_password`, `site_name`, `affiliate_percent`, `trial_hours`, `pix_fixed_code`, `pix_fixed_qr`)
+VALUES (1, 'http://seuservidor.com:8080', 'demo_user', 'demo_pass', 'CinePlus', 10, 3, '', '')
 ON DUPLICATE KEY UPDATE `id`=1;
 
 -- 2. Tabela de Planos
@@ -50,14 +50,17 @@ CREATE TABLE IF NOT EXISTS `plans` (
   `name` VARCHAR(50) NOT NULL,
   `price` DECIMAL(10,2) NOT NULL,
   `duration_days` INT NOT NULL,
+  -- tudo51 (B5): quantas sessões simultâneas (telas) o plano permite.
+  -- Decisão do usuário: Quinzenal 1, Mensal 1, Anual 2.
+  `screens` INT NOT NULL DEFAULT 1,
   `is_recommended` TINYINT(1) DEFAULT 0,
   `active` TINYINT(1) DEFAULT 1
 ) ENGINE=InnoDB;
 
-INSERT INTO `plans` (`id`, `name`, `price`, `duration_days`, `is_recommended`, `active`) VALUES
-(1, 'Quinzenal', 15.00, 15, 0, 1),
-(2, 'Mensal', 25.00, 30, 1, 1),
-(3, 'Anual', 70.00, 365, 0, 1)
+INSERT INTO `plans` (`id`, `name`, `price`, `duration_days`, `screens`, `is_recommended`, `active`) VALUES
+(1, 'Quinzenal', 15.00, 15, 1, 0, 1),
+(2, 'Mensal', 25.00, 30, 1, 1, 1),
+(3, 'Anual', 70.00, 365, 2, 0, 1)
 ON DUPLICATE KEY UPDATE `name`=VALUES(`name`);
 
 -- 3. Tabela de Usuários / Clientes e Administradores
@@ -88,11 +91,33 @@ CREATE TABLE IF NOT EXISTS `login_attempts` (
   `updated_at` INT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB;
 
--- Usuário Admin padrão (Senha: admin123) — PRIMEIRO ACESSO APENAS.
--- Troque a senha no primeiro login em admin_login.php > Administradores > Trocar minha senha.
+-- Usuário Admin padrão — tudo51 (B2): o seed NÃO traz mais senha. A senha
+-- padrão que era documentada aqui foi removida do repo (repo público).
+-- O valor abaixo é um placeholder que NUNCA valida (não é um hash bcrypt:
+-- password_verify() sempre falha): crie o admin FORA do repo — gere o hash
+-- com password_hash() e faça o INSERT/UPDATE direto no banco, ou crie por
+-- outro admin na aba Administradores — e troque a senha no primeiro acesso.
+-- Reimportar este arquivo NÃO altera a senha de um admin já existente
+-- (ON DUPLICATE KEY UPDATE só toca o role).
 INSERT INTO `users` (`id`, `name`, `email`, `password`, `role`, `status`, `referral_code`)
-VALUES (1, 'Super Admin', 'admin@minetv.tv', '$2y$10$7T0TWV9kFbc7rhnIAeJ7Pu.UiBeztTbYy278ABilySGaUH4Sscu/2', 'admin', 'active', 'ADMIN01')
+VALUES (1, 'Super Admin', 'admin@minetv.tv', '__SEM_SENHA_TROCAR_FORA_DO_REPO__', 'admin', 'active', 'ADMIN01')
 ON DUPLICATE KEY UPDATE `role`='admin';
+
+-- Sessões ativas por usuário (tudo51/B5): uma linha por aparelho logado.
+-- O limite é plans.screens (Quinzenal 1, Mensal 1, Anual 2); ao estourar,
+-- o login novo expulsa a sessão mais antiga (last_seen_at). A coluna legada
+-- users.session_token continua guardando só o token MAIS RECENTE (migração
+-- graciosa de quem já estava logado no deploy — ver current_user()).
+CREATE TABLE IF NOT EXISTS `user_sessions` (
+  `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT NOT NULL,
+  `token` VARCHAR(255) NOT NULL UNIQUE,
+  `device_label` VARCHAR(100) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `last_seen_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX(`user_id`),
+  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB;
 
 -- 4. Tabela de Vendas / Transações Pix
 CREATE TABLE IF NOT EXISTS `orders` (
@@ -122,6 +147,9 @@ CREATE TABLE IF NOT EXISTS `commissions` (
   `amount` DECIMAL(10,2) NOT NULL,
   `status` ENUM('pending', 'paid') DEFAULT 'pending',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  -- tudo51 (P2): um pedido só pode gerar UMA comissão — sem isso, dois
+  -- polls simultâneos aprovando o mesmo pedido duplicavam a comissão.
+  UNIQUE KEY `uniq_commission_order` (`order_id`),
   FOREIGN KEY (`order_id`) REFERENCES `orders`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`affiliate_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`referred_id`) REFERENCES `users`(`id`) ON DELETE CASCADE

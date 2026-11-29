@@ -9,6 +9,7 @@ import {
   createPanelOrder,
   fetchPanelMe,
   fetchPanelOrderStatus,
+  fetchPanelPendingOrder,
   fetchPanelPlans,
   formatBRL,
   type PanelOrder,
@@ -17,6 +18,10 @@ import {
 import { cn } from "@/lib/cn";
 import { appUrl } from "@/lib/paths";
 import QRCode from "qrcode";
+
+/** tudo51: o QR Lynx expira em 1h — após ~65 min o polling para e a tela
+ * avisa, em vez de ficar "aguardando" um QR morto para sempre. */
+const QR_EXPIRY_MS = 65 * 60 * 1000;
 
 /**
  * Planos do painel: cards com nome, preço, duração e selo RECOMENDADO.
@@ -36,6 +41,10 @@ export default function PlanosPage() {
   const [approved, setApproved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [preselectedId, setPreselectedId] = useState<number | null>(null);
+  /* tudo51 (B3/QR): QR expirado + relógio de fallback quando o pedido não
+     traz created_at (o polling para após ~65 min). */
+  const [qrExpired, setQrExpired] = useState(false);
+  const orderSinceRef = useRef<number>(0);
   const pollRef = useRef<number | null>(null);
   /* tudo42: gateway ativo (vem do me) + CPF p/ NuPay + QR gerado no
      navegador quando o gateway só devolve o copia e cola (InfinityPay). */
@@ -84,6 +93,20 @@ export default function PlanosPage() {
                 });
               }
             }
+            /* tudo51 (B3): pedido pendente? Restaura o QR/copia-e-cola e o
+               polling retoma sozinho (o efeito do polling observa
+               order.order_id) — sem criar pedido novo. O pedido pendente
+               vence o ?plano= (é o que está por pagar). */
+            void fetchPanelPendingOrder().then((pending) => {
+              if (!alive || !pending?.order_id) return;
+              const plan = list.find((p) => p.id === pending.plan_id) ?? null;
+              orderSinceRef.current = Date.now();
+              setOrder(pending);
+              setOrderPlan(plan);
+              setApproved(false);
+              setQrExpired(false);
+              if (plan) setPreselectedId(plan.id);
+            });
           }
         })
         .catch(() => {
@@ -114,10 +137,30 @@ export default function PlanosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payCode]);
 
-  /* polling do pedido a cada 5s até approved/cancelled */
+  /* tudo51: idade do pedido — created_at do PHP ("2026-11-29 10:00:00",
+     UTC) quando há; senão, o tempo desde que o pedido apareceu nesta
+     sessão (fallback do restore/criação). */
+  const orderAgeMs = (o: PanelOrder): number => {
+    if (o.created_at) {
+      const raw = o.created_at.trim();
+      const iso = raw.includes("T") ? raw : raw.replace(" ", "T");
+      const withZone = /([+-]\d{2}:?\d{2}|Z)$/.test(iso) ? iso : `${iso}Z`;
+      const parsed = Date.parse(withZone);
+      if (Number.isFinite(parsed)) return Date.now() - parsed;
+    }
+    return Date.now() - orderSinceRef.current;
+  };
+
+  /* polling do pedido a cada 5s até approved/cancelled — e até ~65 min
+     (QR expirado: para e avisa, em vez de aguardar para sempre). */
   useEffect(() => {
     if (!order?.order_id || approved) return;
     const tick = async () => {
+      if (orderAgeMs(order) > QR_EXPIRY_MS) {
+        setQrExpired(true);
+        if (pollRef.current) window.clearInterval(pollRef.current);
+        return;
+      }
       const status = await fetchPanelOrderStatus(order.order_id as number | string);
       if (!status) return;
       if (status.status === "approved") {
@@ -133,11 +176,13 @@ export default function PlanosPage() {
     return () => {
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.order_id, approved]);
 
   const subscribe = async (plan: PanelPlan) => {
     setOrderError(null);
     setApproved(false);
+    setQrExpired(false);
     /* tudo42: NuPay e PicPay exigem o CPF do cliente — sem ele o
        pagamento nem é criado. Valida antes de chamar o servidor. */
     const digits = cpf.replace(/\D/g, "");
@@ -161,6 +206,7 @@ export default function PlanosPage() {
       return;
     }
     setOrder(result);
+    orderSinceRef.current = Date.now();
   };
 
   const copyPix = async () => {
@@ -260,6 +306,9 @@ export default function PlanosPage() {
                   <p className="mt-3 text-3xl font-bold text-white">{formatBRL(plan.price)}</p>
                   <p className="mt-1 text-[13px] text-white/50">
                     {plan.duration_days} dia{plan.duration_days === 1 ? "" : "s"} de acesso
+                    {/* tudo51 (B5): nº de telas do plano (plan.screens do
+                        banco, fallback 1) — Anual 2, Mensal 1, Quinzenal 1. */}
+                    {` · ${plan.screens ?? 1} ${(plan.screens ?? 1) === 1 ? "tela" : "telas"}`}
                   </p>
                   <button
                     type="button"
@@ -295,7 +344,23 @@ export default function PlanosPage() {
                   {formatBRL(order.amount ?? orderPlan?.price ?? 0)}
                 </span>
               </p>
-              {isNuPay ? (
+              {/* tudo51: QR expirado — o polling já parou; gera outro em vez
+                  de mostrar um QR morto com "aguardando". */}
+              {qrExpired ? (
+                <>
+                  <p role="alert" className="mt-5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
+                    QR expirado — o Pix vale por 1 hora. Gere outro para pagar.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={ordering !== null || !orderPlan}
+                    onClick={() => orderPlan && void subscribe(orderPlan)}
+                    className="mt-5 w-full rounded-md bg-white py-2.5 text-sm font-bold text-black transition hover:bg-white/85 disabled:opacity-60"
+                  >
+                    {ordering === orderPlan?.id ? "Gerando Pix…" : "Gerar novo Pix"}
+                  </button>
+                </>
+              ) : isNuPay ? (
                 <>
                   {order.payment_url ? (
                     <>

@@ -268,7 +268,13 @@ export function panelPlayUrl(entry: CatalogueEntry): string {
   const cleaned = cleanTitle(entry.name);
   const year = entry.year ?? cleaned.year;
   const yearParam = year ? `&year=${year}` : "";
-  return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(cleaned.title)}${yearParam}`);
+  /* tudo51 (B4): filme pula o detalhe direto para o play — sem
+     `&resume=1`, o player nascia com picked=false e o fetch do stream
+     nunca rodava (o overlay "Buscando o stream…" ficava para sempre; só
+     o 2º clique tocava). Série NÃO leva resume: precisa escolher o
+     episódio no detalhe. "Continuar assistindo" já fazia isso. */
+  const resumeParam = type === "movie" ? "&resume=1" : "";
+  return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(cleaned.title)}${yearParam}${resumeParam}`);
 }
 
 /**
@@ -327,7 +333,9 @@ export function PanelPosterCard({
         }
       : null,
   );
-  const displayName = cleanTitle(entry.name).title;
+  /* tudo51 (K5/C6): o cleanTitle pode esvaziar o nome — usa o nome cru
+     em vez de ficar vazio (a inicial virava "?"). */
+  const displayName = cleanTitle(entry.name).title || entry.name.trim();
   const img = artUrl(meta?.poster ?? entry.poster);
   /* tudo27 (item 6): nota SÓ do TMDB — o `entry.rating` do painel é o "8
      falso" do Xtream e oscilava 8.0 -> 7.6 quando o TMDB resolvia. Sem
@@ -376,8 +384,11 @@ export function PanelPosterCard({
              (o useEffect reseta `broken` quando `img` muda). */
           <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#2a2a2a] to-[#111] p-2 text-center">
             <span>
-              <span className="block text-[44px] font-bold leading-none neon-text">{initial}</span>
-              <span className="mt-2 block text-[11px] font-medium leading-tight text-white/80">
+              {/* tudo51 (K5): o NOME manda no fallback, não a inicial — era
+                  44px de letra vs 11px de nome e o cartão parecia "só uma
+                  letra". */}
+              <span className="block text-[22px] font-bold leading-none text-white/35">{initial}</span>
+              <span className="mt-2 block text-[13px] font-semibold leading-tight text-white">
                 {displayName}
               </span>
               <span className="mt-1 block text-[10px] font-medium uppercase tracking-[0.14em] text-white/45">
@@ -453,7 +464,7 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
         }
       : null,
   );
-  const displayName = cleanTitle(entry.name).title;
+  const displayName = cleanTitle(entry.name).title || entry.name.trim();
   /* tudo27 (item 6): nota SÓ do TMDB — nunca o "8 falso" do painel. */
   const rating = meta?.rating;
   const year = entry.year ?? meta?.year;
@@ -612,11 +623,11 @@ function PanelContinueRow() {
             ? `S${pr.season} E${pr.episode}${left ? ` · ${left}` : ""}`
             : (left ?? `${Math.round(pr.percent * 100)}% assistido`);
         const base = panelPlayUrl(entry);
-        /* série: ?s=&e= abre o episódio certo direto; filme: &resume=1
-           pula o detalhe e retoma no minuto. O player lê o progresso pelo
-           slug e volta na posição salva. */
+        /* série: ?s=&e= abre o episódio certo direto; filme: o
+           panelPlayUrl já leva &resume=1 e pula o detalhe. O player lê o
+           progresso pelo slug e volta na posição salva. */
         const url =
-          kind === "series" ? `${base}&s=${pr.season}&e=${pr.episode}` : `${base}&resume=1`;
+          kind === "series" ? `${base}&s=${pr.season}&e=${pr.episode}` : base;
         return { entry, pr, label, url };
       });
   }, [progress]);

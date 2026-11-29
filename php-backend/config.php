@@ -7,6 +7,11 @@ if (session_status() === PHP_SESSION_NONE) {
     // Cookie de sessão endurecido: HttpOnly (o JS não lê o cookie) e
     // SameSite=Lax (o navegador não envia o cookie em POST de outro site —
     // isso protege as ações AJAX de api.php, que não carregam token CSRF).
+    // Sem flag Secure DE PROPÓSITO (tudo51): o app é servido por HTTPS no
+    // público, mas o admin/PHP também é acessado por HTTP interno
+    // (Coolify direto no IP:8000) — com Secure o cookie não seria enviado
+    // por HTTP e o login quebraria nesse acesso. Só ligue Secure se todo
+    // acesso ao PHP passar a ser HTTPS.
     ini_set('session.cookie_httponly', '1');
     ini_set('session.cookie_samesite', 'Lax');
     session_start();
@@ -87,10 +92,17 @@ function get_settings($pdo) {
     ];
     ensure_payment_columns($pdo);
     ensure_user_columns($pdo);
+    ensure_sessions_schema($pdo);
     $stmt = $pdo->query("SELECT * FROM settings WHERE id = 1 LIMIT 1");
     $row = $stmt->fetch();
     if (!$row) return $defaults;
-    return array_merge($defaults, $row);
+    $merged = array_merge($defaults, $row);
+    // tudo51 (P4): ponto ÚNICO de normalização do gateway — o 'pagbank'
+    // legado vira 'picpay' aqui, então `me`, `create_order` e `test_gateway`
+    // nunca veem o valor cru. (O admin já salva normalizado; os `if`s
+    // locais em create_order/test_gateway ficam como defesa.)
+    if (($merged['payment_gateway'] ?? '') === 'pagbank') $merged['payment_gateway'] = 'picpay';
+    return $merged;
 }
 
 // Garante as colunas de pagamento em bancos criados antes delas (mesmo
@@ -104,8 +116,8 @@ function ensure_payment_columns($pdo) {
     $done = true;
     $settingsCols = [
         'payment_gateway' => "VARCHAR(20) NOT NULL DEFAULT 'mp'",
-        'pix_fixed_code' => "TEXT NOT NULL",
-        'pix_fixed_qr' => "TEXT NOT NULL",
+        'pix_fixed_code' => "TEXT NULL",
+        'pix_fixed_qr' => "TEXT NULL",
         'pix_beneficiary' => "VARCHAR(120) NOT NULL DEFAULT ''",
         'lynx_api_key' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'lynx_webhook_secret' => "VARCHAR(255) NOT NULL DEFAULT ''",
@@ -142,7 +154,7 @@ function ensure_payment_columns($pdo) {
         // NuPay; gateway_checked_at limita a checagem a 1x a cada 15s.
         $ordCols = [
             'gateway_ref' => "VARCHAR(100) NOT NULL DEFAULT ''",
-            'payment_url' => "TEXT NOT NULL",
+            'payment_url' => "TEXT NULL",
             'gateway_checked_at' => "DATETIME NULL",
         ];
         foreach ($ordCols as $col => $def) {
@@ -154,10 +166,9 @@ function ensure_payment_columns($pdo) {
     }
 }
 
-// Sessão única (tudo20 — um acesso por vez): a coluna session_token
-// guarda o token da sessão ATUAL do usuário. O login grava um token novo;
-// qualquer sessão antiga (outro aparelho) deixa de bater e é desconectada.
-// Mesmo padrão de auto-ALTER do ensure_payment_columns.
+// Garante a coluna legada users.session_token em bancos antigos (ela
+// continua existindo: guarda o token MAIS RECENTE, usado na migração
+// graciosa de current_user()). Mesmo padrão do ensure_payment_columns.
 function ensure_user_columns($pdo) {
     static $done = false;
     if ($done) return;
@@ -170,13 +181,82 @@ function ensure_user_columns($pdo) {
     }
 }
 
-// Gera um token novo, grava na conta e devolve. Chamado no login.
-function mint_session_token($pdo, $userId) {
+// Sessões por plano (tudo51/B5 — substitui a sessão ÚNICA do tudo20):
+// a tabela user_sessions guarda UM token por aparelho logado; o limite é
+// plans.screens do plano do usuário (Quinzenal 1, Mensal 1, Anual 2).
+// A coluna legada users.session_token continua guardando só o token MAIS
+// RECENTE — ela só serve para a migração graciosa em current_user().
+// Mesmo padrão de auto-ALTER do ensure_payment_columns.
+function ensure_sessions_schema($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS user_sessions (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, token VARCHAR(255) NOT NULL UNIQUE, device_label VARCHAR(100) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(user_id)) ENGINE=InnoDB");
+        $exists = $pdo->query("SHOW COLUMNS FROM plans LIKE 'screens'")->fetch();
+        if (!$exists) $pdo->exec("ALTER TABLE plans ADD COLUMN screens INT NOT NULL DEFAULT 1");
+    } catch (Throwable $e) {
+        error_log('ensure_sessions_schema: ' . $e->getMessage());
+    }
+}
+
+// Quantas sessões simultâneas o plano do usuário permite (default 1:
+// sem plano, plano sem screens, ou qualquer erro de leitura).
+function user_screens_limit($pdo, $userId) {
+    try {
+        $stmt = $pdo->prepare("SELECT p.screens FROM users u LEFT JOIN plans p ON p.id = u.plan_id WHERE u.id = ? LIMIT 1");
+        $stmt->execute([intval($userId)]);
+        $s = (int)($stmt->fetchColumn() ?: 0);
+        return $s > 0 ? $s : 1;
+    } catch (Throwable $e) {
+        return 1;
+    }
+}
+
+// Apaga a linha da sessão (logout): sem ela o token continuaria válido
+// até o próximo login expulsá-lo. Chamado pela action `logout` de api.php.
+function revoke_session_token($pdo, $userId, $token) {
+    if ($token === '' || $token === null) return;
+    try {
+        ensure_sessions_schema($pdo);
+        $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ? AND token = ?")->execute([intval($userId), (string)$token]);
+    } catch (Throwable $e) {
+        error_log('revoke_session_token: ' . $e->getMessage());
+    }
+}
+
+// Gera um token novo, registra como sessão do usuário e devolve. Chamado
+// no login. Se as sessões ativas já estão no limite do plano, apaga a(s)
+// mais antiga(s) (last_seen_at) até caber a nova — para limite 1 o
+// comportamento é idêntico ao antigo: a nova sessão expulsa a antiga.
+function mint_session_token($pdo, $userId, $deviceLabel = null) {
     $token = bin2hex(random_bytes(32));
     try {
+        ensure_sessions_schema($pdo);
+        $limit = user_screens_limit($pdo, $userId);
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ?");
+        $countStmt->execute([intval($userId)]);
+        $count = (int)$countStmt->fetchColumn();
+        if ($count >= $limit) {
+            $excess = $count - $limit + 1;
+            $oldStmt = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
+            $oldStmt->execute([intval($userId)]);
+            $oldIds = $oldStmt->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($oldIds as $oldId) {
+                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$oldId]);
+            }
+        }
+        $pdo->prepare("INSERT INTO user_sessions (user_id, token, device_label) VALUES (?, ?, ?)")->execute([intval($userId), $token, $deviceLabel]);
         $pdo->prepare("UPDATE users SET session_token = ? WHERE id = ?")->execute([$token, intval($userId)]);
     } catch (Throwable $e) {
         error_log('mint_session_token: ' . $e->getMessage());
+        // Reserva: mantém o comportamento antigo (só a coluna legada),
+        // para o login não quebrar se a tabela de sessões falhar.
+        try {
+            $pdo->prepare("UPDATE users SET session_token = ? WHERE id = ?")->execute([$token, intval($userId)]);
+        } catch (Throwable $e2) {
+            error_log('mint_session_token fallback: ' . $e2->getMessage());
+        }
     }
     return $token;
 }
@@ -217,35 +297,69 @@ function panel_base_url($settings) {
 }
 
 // Usuário logado (cliente ou admin) — retorna a linha da tabela users ou null.
-// Sessão única (tudo20): se a conta tem um session_token e ele não bate com
-// o da sessão atual, ESTA sessão foi encerrada por um login em outro aparelho
-// — retorna null (o usuário é tratado como deslogado em tudo: me, stream,
-// catálogo, admin). $GLOBALS['session_token_mismatch'] sinaliza o motivo
-// para a ação `me` devolver sessionEnded e o app mostrar a mensagem certa.
+// tudo51 (B5): o token da sessão precisa EXISTIR em user_sessions daquele
+// usuário (N sessões, limite = plans.screens). Se não existir, ESTA sessão
+// foi encerrada (outro aparelho entrou e a expulsou, ou logout) — retorna
+// null (o usuário é tratado como deslogado em tudo: me, stream, catálogo,
+// admin). $GLOBALS['session_token_mismatch'] sinaliza o motivo para a ação
+// `me` devolver sessionEnded e o app mostrar a mensagem certa.
+// ATENÇÃO: a coluna legada users.session_token guarda só o token MAIS
+// RECENTE — ela NÃO é mais o gate (com Anual 2 telas, o 1º aparelho tem
+// token diferente dela e mesmo assim é válido). Ela só serve para a
+// migração graciosa abaixo.
 function current_user($pdo) {
     if (empty($_SESSION['user_id'])) return null;
-    // Garante a coluna antes de ler/gravar o token: o stream.php chama
-    // current_user() antes de get_settings(), então não dá para depender
-    // só do ensure de lá. O static $done faz isso custar 1 consulta por
-    // requisição, no máximo.
+    // Garante as colunas/tabela antes de ler/gravar o token: o stream.php
+    // chama current_user() antes de get_settings(), então não dá para
+    // depender só do ensure de lá. O static $done faz isso custar pouco
+    // por requisição, no máximo.
     ensure_user_columns($pdo);
+    ensure_sessions_schema($pdo);
     $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
     $stmt->execute([intval($_SESSION['user_id'])]);
     $user = $stmt->fetch() ?: null;
     if (!$user) return null;
     $dbToken = (string)($user['session_token'] ?? '');
     $sessToken = (string)($_SESSION['session_token'] ?? '');
+    if ($sessToken === '') {
+        $GLOBALS['session_token_mismatch'] = true;
+        return null;
+    }
     if ($dbToken === '') {
         // Conta criada antes do tudo20 (sem token): emite um token para
         // esta sessão e segue — o próximo login em outro aparelho a invalida.
         $_SESSION['session_token'] = mint_session_token($pdo, (int)$user['id']);
         return $user;
     }
-    if ($sessToken === '' || !hash_equals($dbToken, $sessToken)) {
-        $GLOBALS['session_token_mismatch'] = true;
-        return null;
+    try {
+        $sStmt = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND token = ? LIMIT 1");
+        $sStmt->execute([(int)$user['id'], $sessToken]);
+        if ($sStmt->fetch()) {
+            $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE user_id = ? AND token = ?")->execute([(int)$user['id'], $sessToken]);
+            return $user;
+        }
+        // Migração graciosa: sessão legada (token bate com a coluna
+        // users.session_token, sem linha em user_sessions — quem estava
+        // logado antes do deploy). Auto-registra sem derrubar ninguém,
+        // se ainda couber no limite do plano.
+        if (hash_equals($dbToken, $sessToken)) {
+            $limit = user_screens_limit($pdo, (int)$user['id']);
+            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ?");
+            $cStmt->execute([(int)$user['id']]);
+            if ((int)$cStmt->fetchColumn() < $limit) {
+                $pdo->prepare("INSERT INTO user_sessions (user_id, token) VALUES (?, ?)")->execute([(int)$user['id'], $sessToken]);
+                return $user;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('current_user sessions: ' . $e->getMessage());
+        // Sem a tabela (banco muito antigo / ensure falhou): aceita o
+        // token legado para não derrubar todo mundo — o comportamento
+        // do tudo20 como reserva.
+        if (hash_equals($dbToken, $sessToken)) return $user;
     }
-    return $user;
+    $GLOBALS['session_token_mismatch'] = true;
+    return null;
 }
 
 // O usuário pode assistir? SÓ status active E dentro da validade.

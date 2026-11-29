@@ -133,6 +133,24 @@ export function cleanTitle(raw: string): CleanedTitle {
     if (!m) break;
     s = s.slice(m[0].length).trim();
   }
+  /* tudo51 (K3): sufixos de temporada/parte FORA de parênteses — o painel
+     devolve "Show S01", "Show T1", "Show 1ª Temporada" e "Filme – Parte 1"
+     e o TMDB não casava nada (null cacheado). Só tira no FIM do título,
+     em loop (podem empilhar). Seguro: "S01"/"T1" no fim nunca é título
+     ("T1" de Terminator seria "O Exterminador", não "… T1"); "Parte N"
+     só sai com traço antes e número — "Duna: Parte Dois" (palavra, não
+     número) fica intacto, e "(Parte 2)" ENTRE parênteses continua
+     intacto (regra do parenJunk acima — pedaço real do título). */
+  for (;;) {
+    const m =
+      s.match(/\s+S\d{1,2}(?:E\d{1,2})?\s*$/i) ??
+      s.match(/\s+T\d{1,2}\s*$/i) ??
+      s.match(/\s+\d{1,2}\s*[ªa]?\s*Temporada\s*$/i) ??
+      s.match(/\s+Temporada\s+\d{1,2}\s*$/i) ??
+      s.match(/\s*[–—-]\s*Parte\s+\d{1,2}\s*$/i);
+    if (!m) break;
+    s = s.slice(0, m.index ?? 0).trim();
+  }
   /* tudo27: letra solta na frente ("S Spontaneous.2020") — só tira
      quando um ano foi tirado do fim: a letra é um prefixo estranho do
      painel, não o título. Sem ano no fim, o artigo fica ("A Cacada"). */

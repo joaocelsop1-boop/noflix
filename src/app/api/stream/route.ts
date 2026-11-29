@@ -48,6 +48,22 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, reason: "bad-id", sources: [] }, { status: 400 });
   }
 
+  /* tudo51 (B1): o ramo TMDB não checava sessão nem plano — qualquer um
+     pedia o stream por curl e assistia sem pagar. Exige sessão válida +
+     plano ativo ANTES do cache (o cache é por título, não por usuário:
+     checar depois dele serviria URL tocável de um hit pago). 403
+     plan-required / session-ended, igual ao ramo do painel. */
+  const me = await phpMe(request.headers.get("cookie"));
+  if (me === null) {
+    return NextResponse.json({ ok: false, reason: "panel-unavailable", sources: [] }, { status: 503, headers: noStore });
+  }
+  if (me.sessionEnded) {
+    return NextResponse.json({ ok: false, reason: "session-ended", sources: [] }, { status: 403, headers: noStore });
+  }
+  if (!me.canWatch) {
+    return NextResponse.json({ ok: false, reason: "plan-required", sources: [] }, { status: 403, headers: noStore });
+  }
+
   const key = `${kind}:${tmdbId}:${season}:${episode}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) {

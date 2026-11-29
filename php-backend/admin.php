@@ -319,23 +319,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $order = $stmt->fetch();
 
         if ($order && $order['status'] === 'pending') {
-            $pdo->prepare("UPDATE orders SET status = 'approved', approved_at = NOW() WHERE id = ?")->execute([$orderId]);
-            $days = $order['duration_days'];
-            // plan_id junto: sem ele o menu mostra "Sem plano ativo" (o
-            // plan_name vem de user.plan_id) mesmo com o plano ativo.
-            $pdo->prepare("UPDATE users SET status = 'active', plan_id = ?, expires_at = DATE_ADD(GREATEST(NOW(), COALESCE(expires_at, NOW())), INTERVAL ? DAY) WHERE id = ?")->execute([$order['plan_id'], $days, $order['user_id']]);
-            
-            // Comissão de afiliado (% configurado em Servidor Sigma)
-            $userStmt = $pdo->prepare("SELECT referred_by FROM users WHERE id = ?");
-            $userStmt->execute([$order['user_id']]);
-            $referrerId = $userStmt->fetchColumn();
+            // tudo51 (P2): ATÔMICO — igual ao approve_order_auto(): o UPDATE
+            // só aprova se o pedido AINDA estiver pending (rowCount()===0 =
+            // outro processo aprovou primeiro: aborta sem tocar em
+            // expires_at nem comissão). Sem isso, poll + clique do admin
+            // ao mesmo tempo dobravam a duração e duplicavam a comissão.
+            $pdo->beginTransaction();
+            try {
+                $upd = $pdo->prepare("UPDATE orders SET status = 'approved', approved_at = NOW() WHERE id = ? AND status = 'pending'");
+                $upd->execute([$orderId]);
+                if ($upd->rowCount() === 0) {
+                    $pdo->rollBack();
+                    $msg = "Pedido já aprovado por outra sessão.";
+                    $msgType = "error";
+                } else {
+                    $days = $order['duration_days'];
+                    // plan_id junto: sem ele o menu mostra "Sem plano ativo" (o
+                    // plan_name vem de user.plan_id) mesmo com o plano ativo.
+                    $pdo->prepare("UPDATE users SET status = 'active', plan_id = ?, expires_at = DATE_ADD(GREATEST(NOW(), COALESCE(expires_at, NOW())), INTERVAL ? DAY) WHERE id = ?")->execute([$order['plan_id'], $days, $order['user_id']]);
 
-            if ($referrerId) {
-                $pct = floatval($settings['affiliate_percent'] ?? 10);
-                $commission = $order['amount'] * ($pct / 100);
-                $pdo->prepare("INSERT INTO commissions (order_id, affiliate_id, referred_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")->execute([$orderId, $referrerId, $order['user_id'], $commission]);
+                    // Comissão de afiliado (% configurado em Servidor Sigma)
+                    $userStmt = $pdo->prepare("SELECT referred_by FROM users WHERE id = ?");
+                    $userStmt->execute([$order['user_id']]);
+                    $referrerId = $userStmt->fetchColumn();
+
+                    if ($referrerId) {
+                        $pct = floatval($settings['affiliate_percent'] ?? 10);
+                        $commission = $order['amount'] * ($pct / 100);
+                        $pdo->prepare("INSERT INTO commissions (order_id, affiliate_id, referred_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")->execute([$orderId, $referrerId, $order['user_id'], $commission]);
+                    }
+                    $pdo->commit();
+                    $msg = "Pagamento Pix aprovado e cliente ativado!";
+                }
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('admin approve_order: ' . $e->getMessage());
+                $msg = "Falha ao aprovar o pedido. Tente novamente.";
+                $msgType = "error";
             }
-            $msg = "Pagamento Pix aprovado e cliente ativado!";
         }
     }
 

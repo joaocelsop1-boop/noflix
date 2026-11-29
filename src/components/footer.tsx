@@ -131,7 +131,7 @@ export function Footer() {
             {panelCategories.map((category) => (
               <Link
                 key={category.slug}
-                href={`/genre/${category.slug}`}
+                href={appUrl(`/genre/${category.slug}`)}
                 className="rounded-full border border-white/10 px-3 py-1 text-[11px] text-white/50 transition hover:border-white/40 hover:text-white"
               >
                 {category.name}

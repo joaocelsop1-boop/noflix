@@ -8,6 +8,8 @@
  */
 
 import { apiUrl } from "./paths";
+import { cleanTitle, titleKey } from "./title-clean";
+import type { CatalogueEntry } from "./catalogue";
 
 export type PanelUser = {
   id: number;
@@ -17,6 +19,9 @@ export type PanelUser = {
   plan_name?: string | null;
   expires_at?: string | null;
   status?: string | null;
+  /** tudo51 (M3): papel no painel ("admin" ou outro) — vem do `me` do PHP;
+   * sem ele, ninguém é admin (fail-closed: a aba Desenvolvedor some). */
+  role?: string | null;
 };
 
 export type PanelMe = {
@@ -25,6 +30,13 @@ export type PanelMe = {
   canWatch: boolean;
   /** Sessão única (tudo20): outro aparelho entrou e esta sessão foi encerrada. */
   sessionEnded?: boolean;
+  /** tudo51 (B5): plano atual com o nº de telas — vem do `me` do PHP
+   * (o backend expõe `plan.screens`); sem ele, o fallback é 1 tela. */
+  plan?: {
+    id?: number | null;
+    name?: string | null;
+    screens?: number | null;
+  } | null;
   /** Contato de suporte configurado no admin (aba Servidor Sigma, seção Suporte). */
   support?: {
     whatsapp?: string | null;
@@ -46,6 +58,9 @@ export type PanelPlan = {
   price: number;
   duration_days: number;
   is_recommended?: boolean | number;
+  /** tudo51 (B5): nº de telas do plano — vem da SELECT de planos do PHP;
+   * sem ele, o fallback de exibição é 1 tela. */
+  screens?: number | null;
 };
 
 export type PanelOrder = {
@@ -67,6 +82,11 @@ export type PanelOrder = {
   pix_beneficiary?: string | null;
   /** tudo42: NuPay — link para o cliente autorizar no app do Nubank */
   payment_url?: string | null;
+  /** tudo51 (B3): pedido pendente retomado — criação e gateway cru do PHP */
+  created_at?: string | null;
+  gateway?: string | null;
+  /** tudo51 (B3): plano do pedido pendente retomado (para achar o card) */
+  plan_id?: number | null;
   error?: string;
 };
 
@@ -143,9 +163,27 @@ export function normalizePanelCatalog(
     : data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).items)
       ? ((data as Record<string, unknown>).items as unknown[])
       : [];
-  return list
-    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
-    .map((entry) => normalizePanelItem(entry, kind));
+  /* tudo51 (C8): mesmo dedup por titleKey do caminho principal
+     (src/app/api/catalogue/route.ts) — o painel devolve o mesmo título
+     várias vezes com stream_id diferente. Entre duplicatas, fica a que
+     tem rating/duração conhecidos no registro cru (o "8 falso" não conta:
+     rating só vale se for número > 0 vindo do painel); empate, fica a
+     primeira. */
+  const byKey = new Map<string, { item: PanelCatalogItem; score: number }>();
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = normalizePanelItem(entry as Record<string, unknown>, kind);
+    const raw = item.raw;
+    const rating = Number(raw.rating ?? raw.vote_average ?? 0);
+    const duration = Number(
+      raw.duration_secs ?? raw.duration ?? (raw.movie_data as Record<string, unknown> | undefined)?.duration ?? 0,
+    );
+    const score = (Number.isFinite(rating) && rating > 0 ? 1 : 0) + (Number.isFinite(duration) && duration > 0 ? 1 : 0);
+    const key = titleKey(item.name, item.year);
+    const prev = byKey.get(key);
+    if (!prev || score > prev.score) byKey.set(key, { item, score });
+  }
+  return [...byKey.values()].map(({ item }) => item);
 }
 
 async function readJson<T>(res: Response): Promise<T | null> {
@@ -327,6 +365,85 @@ export async function fetchPanelOrderStatus(
     const res = await fetch(apiUrl(`/api/panel/order-status?order_id=${orderId}`), { cache: "no-store" });
     if (!res.ok) return null;
     return await readJson<PanelOrderStatus>(res);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * tudo51 (B3): pedido `pending` mais recente do usuário logado, para
+ * retomar a tela de pagamento quando ele sai e volta a /planos. Devolve
+ * null quando não há pendente. O PHP responde
+ * `{ok:true, order:{id, plan_id, amount, status, pix_code, pix_qr_url,
+ * payment_url, gateway, gateway_ref, created_at} | null}` — mapeia para o
+ * formato PanelOrder que a página já sabe exibir (mode vem do gateway).
+ */
+export async function fetchPanelPendingOrder(): Promise<PanelOrder | null> {
+  try {
+    const res = await fetch(apiUrl("/api/panel/my-pending-order"), { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = (await readJson<{
+      ok?: boolean;
+      order?: {
+        id?: number | string;
+        plan_id?: number;
+        amount?: number;
+        status?: string;
+        pix_code?: string | null;
+        pix_qr_url?: string | null;
+        payment_url?: string | null;
+        gateway?: string | null;
+        created_at?: string | null;
+      } | null;
+    }>(res)) ?? {};
+    const order = data.order;
+    if (!order || order.status !== "pending") return null;
+    const gateway = typeof order.gateway === "string" ? order.gateway.toLowerCase() : "";
+    return {
+      ok: true,
+      order_id: order.id,
+      amount: order.amount,
+      pix_code: order.pix_code ?? undefined,
+      pix_qr_url: order.pix_qr_url ?? undefined,
+      payment_url: order.payment_url ?? undefined,
+      gateway: order.gateway ?? undefined,
+      created_at: order.created_at ?? undefined,
+      mode:
+        gateway === "nupay" ? "nupay" : gateway === "picpay" ? "picpay" : gateway === "manual" ? "manual" : undefined,
+      plan_id: order.plan_id ?? undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * tudo51 (A3): equivalente de um título do catálogo curado (TMDB) no
+ * painel — para o Play do modal TMDB e da prévia hover não caírem no
+ * Navegar. Busca nas duas abas e prefere o match exato de título limpo;
+ * sem `panel`, não é tocável (o curado de visitante não tem painel).
+ */
+export async function findPanelEquivalent(name: string): Promise<CatalogueEntry | null> {
+  const q = encodeURIComponent(name.trim());
+  if (!q) return null;
+  try {
+    const [movies, series] = await Promise.all(
+      (["movie", "series"] as const).map(async (tab) => {
+        const res = await fetch(apiUrl(`/api/catalogue?tab=${tab}&q=${q}&limit=5`), {
+          cache: "no-store",
+        });
+        if (!res.ok) return null;
+        return readJson<{ results?: CatalogueEntry[] }>(res);
+      }),
+    );
+    const all = [...(movies?.results ?? []), ...(series?.results ?? [])].filter(
+      (entry): entry is CatalogueEntry => Boolean(entry?.panel),
+    );
+    if (all.length === 0) return null;
+    const clean = cleanTitle(name).title.toLowerCase();
+    return (
+      all.find((entry) => cleanTitle(entry.name).title.toLowerCase() === clean) ?? all[0]
+    );
   } catch {
     return null;
   }

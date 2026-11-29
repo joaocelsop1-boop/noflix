@@ -62,7 +62,11 @@ function panelPlayUrl(entry: CatalogueEntry): string {
   const id = entry.panel?.id ?? entry.tmdbId;
   // tudo22: leva o ano do catálogo na URL (ver panel-home).
   const yearParam = entry.year ? `&year=${entry.year}` : "";
-  return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(entry.name)}${yearParam}`);
+  /* tudo51 (B4): igual ao panelPlayUrl do panel-home — filme pula o
+     detalhe com &resume=1 (sem ele o 1º clique trava em "Buscando o
+     stream…"); série mantém o detalhe para escolher o episódio. */
+  const resumeParam = type === "movie" ? "&resume=1" : "";
+  return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(entry.name)}${yearParam}${resumeParam}`);
 }
 
 /**
@@ -299,7 +303,7 @@ export function SearchOverlay() {
                       {panelCategories.map((category, i) => (
                         <Link
                           key={category.slug}
-                          href={`/genre/${category.slug}`}
+                          href={appUrl(`/genre/${category.slug}`)}
                           onClick={() => setSearchOpen(false)}
                           className="group relative grid h-[92px] place-items-center overflow-hidden rounded-md text-base font-semibold text-white transition hover:brightness-110"
                           style={{ backgroundColor: genreColors[i % genreColors.length] }}

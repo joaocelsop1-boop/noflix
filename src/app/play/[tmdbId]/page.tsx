@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { Player } from "@/components/player";
 import { phpApi } from "@/lib/php";
+import { appUrl } from "@/lib/paths";
 import { resolveTmdbMetaRaced, tmdbGenreId } from "@/lib/tmdb";
 import { cleanTitle } from "@/lib/title-clean";
 import { seasonsFor } from "@/lib/catalog";
@@ -50,6 +52,13 @@ export default async function PlayPage({
 }) {
   const { tmdbId } = await params;
   const query = await searchParams;
+
+  /* tudo51 (B1): defesa em profundidade — o caminho TMDB (/play/<id>)
+     não tem mais entrada pela UI (A3) e o player bloqueia sem plano;
+     uma URL direta aqui cai no Navegar em vez de abrir o player. */
+  if (tmdbId !== "0" && query.panel !== "1") {
+    redirect(appUrl("/browse"));
+  }
 
   /* Título do painel (tmdbId 0): vem do /live ou do catálogo do painel e
      toca no player próprio — nunca usa embed. tudo25: o nome exibido é
@@ -157,8 +166,13 @@ export default async function PlayPage({
        (o pior caso do RSC cai de ~15s para ~10s; TMDB e painel respondem
        em <1s no normal, então os tetos continuam folgados — e o cliente
        completa o que faltar). */
+    /* tudo51 (B4): a URL já pula o detalhe (?s=&e= ou &resume=1) — o
+       render NÃO espera o TMDB (race de até 6s): o player vai direto
+       para o play e o hook useTmdbMeta do cliente completa capa, nota e
+       sinopse depois. Sem pulo de detalhe, o TMDB do servidor continua. */
+    const skipsDetail = Boolean(query.s || query.e || query.resume === "1");
     const meta =
-      panelType === "live"
+      panelType === "live" || skipsDetail
         ? null
         : await resolveTmdbMetaRaced({ key: `panel-${panelType}-${panelId}`, title: displayName, year, kind: panelType as "movie" | "series", details: true, duration: panelDuration });
     const panelTitle: Title = {
@@ -253,8 +267,8 @@ export default async function PlayPage({
       show?.runtime ??
       anime?.runtime ??
       (kind === "movie" ? 118 : undefined),
-    rating: show?.rating ?? film?.rating ?? anime?.rating ?? 8,
-    match: Math.round((show?.rating ?? film?.rating ?? anime?.rating ?? 8) * 10),
+    rating: show?.rating ?? film?.rating ?? anime?.rating ?? 0,
+    match: Math.round((show?.rating ?? film?.rating ?? anime?.rating ?? 0) * 10),
     tagline: show?.tagline ?? film?.tagline ?? "Transmitindo agora.",
     overview:
       show?.overview ??

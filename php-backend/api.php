@@ -66,6 +66,8 @@ function api_public_user($pdo, $user) {
         'plan_name' => $planName,
         'expires_at' => $user['expires_at'] ?? null,
         'status' => $user['status'] ?? null,
+        // tudo51 (M3): o app esconde a aba Desenvolvedor quando role !== 'admin'.
+        'role' => $user['role'] ?? 'client',
     ];
 }
 
@@ -740,23 +742,37 @@ function gateway_paid_status($gw, $settings, $ref) {
 // admin (admin.php approve_order): pedido approved, usuário active com
 // plan_id + expires_at estendido, comissão do afiliado. Só aprova pedido
 // pendente (idempotente: chamar 2x não duplica nada).
+// tudo51 (P2): ATÔMICO — tudo dentro de uma transação, e o UPDATE do pedido
+// só aprova se ele AINDA estiver pending (rowCount()===0 = outro processo
+// aprovou primeiro: aborta sem tocar em expires_at nem comissão). Sem isso,
+// dois polls simultâneos dobravam a duração e duplicavam a comissão.
 function approve_order_auto($pdo, $order, $settings) {
     if (($order['status'] ?? '') !== 'pending') return false;
-    $stmt = $pdo->prepare("SELECT o.*, p.duration_days FROM orders o JOIN plans p ON p.id = o.plan_id WHERE o.id = ?");
-    $stmt->execute([(int)$order['id']]);
-    $full = $stmt->fetch();
-    if (!$full || $full['status'] !== 'pending') return false;
-    $pdo->prepare("UPDATE orders SET status = 'approved', approved_at = NOW() WHERE id = ?")->execute([(int)$full['id']]);
-    $pdo->prepare("UPDATE users SET status = 'active', plan_id = ?, expires_at = DATE_ADD(GREATEST(NOW(), COALESCE(expires_at, NOW())), INTERVAL ? DAY) WHERE id = ?")->execute([(int)$full['plan_id'], (int)$full['duration_days'], (int)$full['user_id']]);
-    $userStmt = $pdo->prepare("SELECT referred_by FROM users WHERE id = ?");
-    $userStmt->execute([(int)$full['user_id']]);
-    $referrerId = $userStmt->fetchColumn();
-    if ($referrerId) {
-        $pct = floatval($settings['affiliate_percent'] ?? 10);
-        $commission = (float)$full['amount'] * ($pct / 100);
-        $pdo->prepare("INSERT INTO commissions (order_id, affiliate_id, referred_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")->execute([(int)$full['id'], (int)$referrerId, (int)$full['user_id'], $commission]);
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare("SELECT o.*, p.duration_days FROM orders o JOIN plans p ON p.id = o.plan_id WHERE o.id = ?");
+        $stmt->execute([(int)$order['id']]);
+        $full = $stmt->fetch();
+        if (!$full || $full['status'] !== 'pending') { $pdo->rollBack(); return false; }
+        $upd = $pdo->prepare("UPDATE orders SET status = 'approved', approved_at = NOW() WHERE id = ? AND status = 'pending'");
+        $upd->execute([(int)$full['id']]);
+        if ($upd->rowCount() === 0) { $pdo->rollBack(); return false; }
+        $pdo->prepare("UPDATE users SET status = 'active', plan_id = ?, expires_at = DATE_ADD(GREATEST(NOW(), COALESCE(expires_at, NOW())), INTERVAL ? DAY) WHERE id = ?")->execute([(int)$full['plan_id'], (int)$full['duration_days'], (int)$full['user_id']]);
+        $userStmt = $pdo->prepare("SELECT referred_by FROM users WHERE id = ?");
+        $userStmt->execute([(int)$full['user_id']]);
+        $referrerId = $userStmt->fetchColumn();
+        if ($referrerId) {
+            $pct = floatval($settings['affiliate_percent'] ?? 10);
+            $commission = (float)$full['amount'] * ($pct / 100);
+            $pdo->prepare("INSERT INTO commissions (order_id, affiliate_id, referred_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")->execute([(int)$full['id'], (int)$referrerId, (int)$full['user_id'], $commission]);
+        }
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('approve_order_auto: ' . $e->getMessage());
+        return false;
     }
-    return true;
 }
 
 // ---------- ações ----------
@@ -887,9 +903,13 @@ switch ($action) {
 
     case 'create_order':
         // tudo42-fix: o gateway pode ser lento (um gateway externo levou ~14s
-        // por chamada, 2 chamadas seguidas). Dá 60s p/ o PHP não morrer
+        // por chamada, 2 chamadas seguidas). Dá 180s p/ o PHP não morrer
         // no max_execution_time padrão (30s) no meio da criação do Pix.
-        if (function_exists('set_time_limit')) set_time_limit(60);
+        // tudo51 (P5): Efí faz 3 chamadas e Asaas 4 (até 30s cada) — pior
+        // caso 90-120s > 60s: o PHP morria entre criar a cobrança e o
+        // UPDATE, e o pedido ficava pending sem QR e com cobrança viva no
+        // gateway. Não afeta o gateway ativo (Lynx = 1 chamada).
+        if (function_exists('set_time_limit')) set_time_limit(180);
         api_require_login();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') api_error('Método inválido.', 405);
         $user = current_user($pdo);
@@ -961,6 +981,12 @@ switch ($action) {
         }
         $desc = 'CinePlus - Plano ' . $plan['name'];
         $extRef = 'cineplus-order-' . $orderId;
+        // tudo51 (P5): qualquer exceção no meio da criação do Pix cancela
+        // o pedido e devolve JSON legível — nunca deixa o pedido pending
+        // sem QR. (O cancelamento aqui é no nosso banco; o estorno da
+        // cobrança no gateway, se ela chegou a ser criada, não é feito
+        // por nenhum gateway hoje — ver relatório.)
+        try {
         if ($gw === 'mp') {
             $res = mp_create_pix(($settings['mp_access_token'] ?? ''), (float)$plan['price'], $user['email'], $desc, $extRef);
         } elseif ($gw === 'lynx') {
@@ -1000,6 +1026,11 @@ switch ($action) {
             'pix_key' => null,
             'pix_fixed_code' => null, 'pix_fixed_qr' => null, 'pix_beneficiary' => null,
         ]);
+        } catch (Throwable $e) {
+            error_log('create_order: ' . $e->getMessage());
+            $pdo->prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?")->execute([$orderId]);
+            echo json_encode(['success' => false, 'ok' => false, 'message' => 'Falha ao gerar o Pix. O pedido foi cancelado — tente novamente.', 'error' => 'Falha ao gerar o Pix. O pedido foi cancelado — tente novamente.']);
+        }
         break;
 
     case 'test_gateway':
@@ -1041,9 +1072,15 @@ switch ($action) {
             if ($t === '') { echo json_encode(['ok' => false, 'error' => 'Cole a chave de API da LynxPix.']); break; }
             $r = gw_http('https://lynxpix.cc/api/v1/pixQrCode/check?id=' . rawurlencode('lynx_teste_chave'), 'GET', ['Authorization: Bearer ' . $t, 'Content-Type: application/json', 'Accept: application/json']);
             if ($r['error']) { echo json_encode(['ok' => false, 'error' => 'LynxPix sem resposta.']); break; }
-            echo json_encode($r['code'] === 401
-                ? ['ok' => false, 'error' => 'Chave de API inválida ou revogada.']
-                : (['ok' => true, 'message' => 'Chave da LynxPix válida. O cliente verá como recebedor o nome da empresa agregadora.']));
+            // tudo51: o teste é heurístico — SÓ o 401 prova alguma coisa
+            // (chave inválida). Qualquer outro retorno (403, 404, 200...)
+            // NÃO prova que a chave é válida: antes o 403 dizia "válida"
+            // por engano. Resposta não-401 = inconclusiva.
+            if ($r['code'] === 401) {
+                echo json_encode(['ok' => false, 'error' => 'Chave de API inválida ou revogada.']);
+            } else {
+                echo json_encode(['ok' => false, 'error' => 'Não foi possível confirmar a chave (a LynxPix respondeu HTTP ' . $r['code'] . ', que não confirma nem invalida a chave — este teste só detecta chave inválida, quando devolve 401). Para validar de verdade, gere um Pix de teste no checkout.']);
+            }
             break;
         }
         if ($gwT === 'efi') {
@@ -1237,6 +1274,32 @@ switch ($action) {
         echo json_encode(['success' => true, 'indicated' => $indicated, 'pending' => $pending, 'paid' => $paid]);
         break;
 
+    // tudo51 (B3): pedido pendente do usuário logado (o mais recente).
+    // O app chama ao montar /planos: se houver pedido pending, restaura o
+    // estado `order` (QR/copia-e-cola/link) e retoma o polling — o cliente
+    // que pagou no app do banco e fechou a aba não perde mais o pedido.
+    // Sem login obrigatório de plano: basta estar logado.
+    case 'my_pending_order':
+        api_require_login();
+        $user = current_user($pdo);
+        if (!$user) api_error('Login necessário.', 401);
+        $stmt = $pdo->prepare("SELECT id, plan_id, amount, status, pix_code, pix_qr_url, payment_url, gateway, gateway_ref, created_at FROM orders WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1");
+        $stmt->execute([(int)$user['id']]);
+        $pend = $stmt->fetch() ?: null;
+        echo json_encode(['ok' => true, 'order' => $pend ? [
+            'id' => (int)$pend['id'],
+            'plan_id' => (int)$pend['plan_id'],
+            'amount' => (float)$pend['amount'],
+            'status' => $pend['status'],
+            'pix_code' => $pend['pix_code'] ?? null,
+            'pix_qr_url' => $pend['pix_qr_url'] ?? null,
+            'payment_url' => $pend['payment_url'] ?? null,
+            'gateway' => $pend['gateway'] ?? '',
+            'gateway_ref' => $pend['gateway_ref'] ?? '',
+            'created_at' => $pend['created_at'],
+        ] : null]);
+        break;
+
     case 'order_status':
         api_require_login();
         $user = current_user($pdo);
@@ -1267,13 +1330,24 @@ switch ($action) {
     case 'me':
         // GET, sem login obrigatório.
         $meUser = current_user($pdo);
+        // tudo51 (B5): plano do usuário com telas — o app consome
+        // `me.plan.screens` para exibir "N telas".
+        $mePlan = null;
+        if ($meUser && !empty($meUser['plan_id'])) {
+            $mePlanStmt = $pdo->prepare("SELECT id, name, screens FROM plans WHERE id = ? LIMIT 1");
+            $mePlanStmt->execute([(int)$meUser['plan_id']]);
+            $mePlanRow = $mePlanStmt->fetch();
+            if ($mePlanRow) $mePlan = ['id' => (int)$mePlanRow['id'], 'name' => $mePlanRow['name'], 'screens' => (int)($mePlanRow['screens'] ?? 1)];
+        }
         echo json_encode([
             'loggedIn' => $meUser !== null,
-            // Sessão única (tudo20): a sessão tinha user_id mas o token não
-            // bateu com o do banco — outro aparelho entrou depois e esta
-            // sessão foi encerrada. O app mostra a mensagem e volta ao login.
+            // tudo51 (B5): a sessão tinha user_id mas o token não existe
+            // mais em user_sessions — outro aparelho entrou e a expulsou
+            // (limite de telas do plano) ou houve logout. O app mostra a
+            // mensagem e volta ao login.
             'sessionEnded' => !empty($GLOBALS['session_token_mismatch']),
             'user' => $meUser ? api_public_user($pdo, $meUser) : null,
+            'plan' => $mePlan,
             'canWatch' => user_can_watch($meUser),
             // Suporte (contato do admin): público, é o botão "Suporte" do app.
             'support' => [
@@ -1471,6 +1545,11 @@ switch ($action) {
             break;
         }
         if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+        // tudo51 (B5): apaga a linha desta sessão em user_sessions — sem
+        // isso o token continuaria válido até o próximo login expulsá-lo.
+        $loUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
+        $loToken = (string)($_SESSION['session_token'] ?? '');
+        if ($loUserId > 0) revoke_session_token($pdo, $loUserId, $loToken);
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
@@ -1482,7 +1561,7 @@ switch ($action) {
 
     case 'plans':
         // GET, público: planos ativos ordenados por preço.
-        $planStmt = $pdo->query("SELECT id, name, price, duration_days, is_recommended FROM plans WHERE active = 1 ORDER BY price ASC");
+        $planStmt = $pdo->query("SELECT id, name, price, duration_days, screens, is_recommended FROM plans WHERE active = 1 ORDER BY price ASC");
         $planList = [];
         foreach ($planStmt->fetchAll() as $p) {
             $planList[] = [
@@ -1490,6 +1569,7 @@ switch ($action) {
                 'name' => $p['name'],
                 'price' => (float)$p['price'],
                 'duration_days' => (int)$p['duration_days'],
+                'screens' => (int)($p['screens'] ?? 1),
                 'is_recommended' => (bool)$p['is_recommended'],
             ];
         }
