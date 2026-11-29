@@ -754,3 +754,40 @@ html.tv-mode .support-qr { display: none !important; }
     --nf-card-w: min(240px, calc(100vw - 224px));
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * playerfix — player no celular em retrato
+ * ------------------------------------------------------------------ */
+/* Foto do telefone real (29/11, "A Lista do Papai Noel", 0:18/1:26:03):
+   o vídeo 16:9 aparecia numa faixa estreita no MEIO da tela, com um
+   vazio preto enorme acima e abaixo, e a barra de progresso fina e solta
+   na borda inferior, longe do vídeo — os controles (voltar -10, play,
+   +10, volume, tempo, Painel) lá embaixo, destacados do vídeo.
+   Causa: o palco do player é `absolute inset-0` (a tela toda) e o
+   <video> é `h-full w-full object-contain` — o vídeo letterbox
+   centraliza na vertical; a barra é `absolute bottom-0` do palco, ou
+   seja, da tela.
+   Correção: no retrato do celular o palco (.nf-player-stage, em
+   native-player.tsx e no iframe do player.tsx) vira UM bloco único
+   aspect-video no topo da tela — vídeo + barra + controles juntos, sem
+   vazio no meio; o cabeçalho ("Você está assistindo") e os controles
+   ficam colados no vídeo. Em paisagem, desktop e TV nada muda (o palco
+   continua tela cheia).
+   Os cartões "A seguir" e "Pausado / Mais como este" (player.tsx)
+   nascem a 92px da borda inferior porque a barra estava lá embaixo; no
+   retrato do celular eles passam a ficar 92px acima da barra, que agora
+   está na base do palco — só quando o player nativo está ativo
+   (.nf-player-rail--native), para o caminho de embed não mudar. */
+@media (orientation: portrait) and (max-width: 767px) {
+  .nf-player-stage {
+    top: 0;
+    right: 0;
+    bottom: auto;
+    left: 0;
+    aspect-ratio: 16 / 9;
+    height: auto;
+  }
+  .nf-player-rail--native {
+    bottom: calc(100dvh - 100vw * 9 / 16 + 92px);
+  }
+}

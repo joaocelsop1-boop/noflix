@@ -1693,6 +1693,11 @@ export function NativePlayer({
       onTouchStart={poke}
       className="group absolute inset-0 z-20 bg-black text-white"
     >
+      {/* playerfix: palco único — vídeo + barra + controles juntos no
+          retrato do celular (ver globals.css). Em paisagem/desktop/TV o
+          palco continua tela cheia, então nada muda fora do retrato. A
+          tela de erro fica FORA do palco (fixed, tela cheia) — ver abaixo. */}
+      <div className="nf-player-stage absolute inset-0">
       <video
         ref={videoEl}
         playsInline
@@ -1777,7 +1782,11 @@ export function NativePlayer({
 
       {/* fatal: every source refused */}
       {failed && (
-        <div className="absolute inset-0 z-50 grid place-items-center bg-black/85 px-6 text-center">
+        /* playerfix: fixed (não absolute) — o palco vira aspect-video no
+           retrato do celular, e a tela de erro tem que continuar ocupando
+           a tela toda. O shell já é do tamanho da viewport, então fixed
+           aqui é idêntico a absolute em paisagem/desktop/TV. */
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/85 px-6 text-center">
           <div className="w-full max-w-md">
             <p className="text-[15px] font-semibold">Este título não começou no player CinePlus</p>
             <p className="mt-1 text-[12.5px] text-white/55">
@@ -1886,7 +1895,11 @@ export function NativePlayer({
         )}
       >
         <div className="pointer-events-auto">
-          {/* seek bar */}
+          {/* seek bar — playerfix: no celular a barra é mais grossa
+              (trilho 3px → 5px, área de toque 16px → 28px) e a bolinha
+              fica sempre visível — no toque não há hover, então o
+              `group-hover/seek:opacity-100` nunca acendia e o usuário
+              não via onde estava o polegar. No desktop nada muda. */}
           <div
             role="slider"
             aria-label="Buscar posição"
@@ -1905,19 +1918,19 @@ export function NativePlayer({
               if (event.key === "ArrowRight") seekBy(10);
               if (event.key === "ArrowLeft") seekBy(-10);
             }}
-            className="group/seek relative h-4 cursor-pointer touch-none select-none"
+            className="group/seek relative h-4 cursor-pointer touch-none select-none max-md:h-7"
           >
-            <span className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/25" />
+            <span className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/25 max-md:h-[5px]" />
             <span
-              className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/40"
+              className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/40 max-md:h-[5px]"
               style={{ width: `${bufferedPct}%` }}
             />
             <span
-              className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[var(--nf-accent)]"
+              className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[var(--nf-accent)] max-md:h-[5px]"
               style={{ width: `${progress}%` }}
             />
             <span
-              className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--nf-accent)] opacity-0 transition group-hover/seek:opacity-100"
+              className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--nf-accent)] opacity-0 transition group-hover/seek:opacity-100 max-md:h-4 max-md:w-4 max-md:opacity-100"
               style={{ left: `${progress}%` }}
             />
           </div>
@@ -2139,6 +2152,7 @@ export function NativePlayer({
         </div>
       </div>
       )}
+      </div>
 
       {/* tudo25: chip "CinePlus Player" + título REMOVIDO — ele ficava no
          mesmo canto superior esquerdo que o pill "Você está assistindo"

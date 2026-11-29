@@ -2328,23 +2328,29 @@ export function Player({
         </div>
       )}
 
+      {/* playerfix: mesmo palco do player nativo — no retrato do celular
+          o iframe vira aspect-video no topo, e a barra do embed (dentro
+          do iframe) fica colada no vídeo; em paisagem/desktop/TV o palco
+          continua tela cheia. */}
       {picked && !nativeActive && !isPanelTitle && mounted && aniState !== "pending" && (
-        <iframe
-          ref={iframeRef}
-          key={src}
-          src={src}
-          title={`${title.name} · CinePlus`}
-          allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation"
-          allowFullScreen
-          referrerPolicy="origin"
-          loading="eager"
-          onLoad={() => {
-            loadedRef.current = true;
-            setLoaded(true);
-          }}
-          onError={() => hardFallback()}
-          className="absolute inset-0 z-10 h-full w-full border-0"
-        />
+        <div className="nf-player-stage absolute inset-0 z-10">
+          <iframe
+            ref={iframeRef}
+            key={src}
+            src={src}
+            title={`${title.name} · CinePlus`}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation"
+            allowFullScreen
+            referrerPolicy="origin"
+            loading="eager"
+            onLoad={() => {
+              loadedRef.current = true;
+              setLoaded(true);
+            }}
+            onError={() => hardFallback()}
+            className="h-full w-full border-0"
+          />
+        </div>
       )}
 
       {/* loaded but nothing playing: an explicit way out, never automatic */}
@@ -2765,7 +2771,11 @@ export function Player({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 18 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-auto absolute bottom-[92px] right-3 z-30 w-[320px] max-w-[92vw] overflow-hidden rounded-lg border border-white/10 bg-[#0d0d0d]/95 shadow-[0_18px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl md:bottom-[104px] md:right-6"
+              className={cn(
+                "pointer-events-auto absolute bottom-[92px] right-3 z-30 w-[320px] max-w-[92vw] overflow-hidden rounded-lg border border-white/10 bg-[#0d0d0d]/95 shadow-[0_18px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl md:bottom-[104px] md:right-6",
+                /* playerfix: no retrato do celular a barra está na base do palco (ver globals.css) — o cartão fica 92px acima dela, não da borda da tela. Só no player nativo; no caminho de embed nada muda. */
+                nativeActive && "nf-player-rail--native",
+              )}
             >
               <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
                 <p className="text-[9.5px] font-semibold uppercase tracking-[0.26em] text-[var(--nf-accent)]">
@@ -2837,7 +2847,11 @@ export function Player({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 16 }}
               transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-auto absolute bottom-[92px] right-3 z-20 w-[300px] max-w-[92vw] overflow-hidden rounded-lg border border-white/10 bg-[#0d0d0d]/94 shadow-[0_18px_60px_rgba(0,0,0,0.6)] backdrop-blur-xl md:bottom-[104px] md:right-6 md:w-[460px]"
+              className={cn(
+                "pointer-events-auto absolute bottom-[92px] right-3 z-20 w-[300px] max-w-[92vw] overflow-hidden rounded-lg border border-white/10 bg-[#0d0d0d]/94 shadow-[0_18px_60px_rgba(0,0,0,0.6)] backdrop-blur-xl md:bottom-[104px] md:right-6 md:w-[460px]",
+                /* playerfix: idem o cartão "A seguir" — 92px acima da barra na base do palco, só no player nativo. */
+                nativeActive && "nf-player-rail--native",
+              )}
             >
               <div className="flex items-start justify-between gap-3 border-b border-white/10 px-3.5 py-2.5">
                 <div>
