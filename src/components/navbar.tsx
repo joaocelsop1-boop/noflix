@@ -378,16 +378,6 @@ export function Navbar() {
                       ))}
                   </div>
                   <div className="border-t border-white/10 py-2 text-sm">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfile(null);
-                        setMenu(null);
-                      }}
-                      className="block w-full px-4 py-2 text-left text-white/90 transition hover:underline"
-                    >
-                      Gerenciar perfis
-                    </button>
                     <Link
                       href={appUrl("/my-list")}
                       onClick={() => setMenu(null)}

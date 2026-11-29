@@ -3,7 +3,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ProfileGate } from "@/components/profile-gate";
 import { TitleModal } from "@/components/title-modal";
 import { SearchOverlay } from "@/components/search-overlay";
 import { SoundNotice } from "@/components/sound-notice";
@@ -98,25 +97,17 @@ function SupportFloat() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { hydrated, profile, setProfile, toasts } = useStore();
-  const pathname = usePathname();
-  // O portão de perfis NUNCA pode cobrir a tela de login: sem perfil local
-  // salvo, ele aparecia por cima do formulário e o usuário não conseguia
-  // nem digitar e-mail e senha (o login parecia não funcionar).
-  const showProfileGate = hydrated && !profile && pathname !== "/login";
+  const { toasts } = useStore();
+  /* tudo41: o portão de perfis ("Bem-vindo à CinePlus / Crie sua conta")
+     foi REMOVIDO — ele aparecia na entrada, o cliente digitava o nome e
+     depois caía em OUTRA tela para fazer o cadastro. O perfil agora é só
+     um detalhe interno: a store cria um padrão silencioso na hidratação
+     (tudo40) e nenhum lugar abre mais essa tela. */
   return (
     <>
       {children}
 
       <CloudSync />
-
-      <AnimatePresence>
-        {showProfileGate && (
-          <ProfileGate
-            onPick={(picked) => setProfile(picked)}
-          />
-        )}
-      </AnimatePresence>
 
       <SupportFloat />
 

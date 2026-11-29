@@ -7,7 +7,7 @@ import { ProfileAvatar } from "@/components/avatar";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { DeveloperPanel } from "@/components/developer-panel";
-import { useStore } from "@/components/store";
+import { ensureDefaultProfile, useStore } from "@/components/store";
 import { ACCENTS, MATURITY, type MaturityLevel } from "@/lib/avatars";
 import { PLAYERS, QUALITIES } from "@/lib/players";
 import { cn } from "@/lib/cn";
@@ -117,13 +117,16 @@ function ProfilesPanel() {
 
   if (!profile) {
     return (
-      <Panel title="Nenhum perfil selecionado" hint="Escolha um perfil para editá-lo.">
+      <Panel title="Nenhum perfil selecionado" hint="Toque para criar o perfil padrão.">
         <button
           type="button"
-          onClick={() => setProfile(null)}
+          onClick={() => {
+            const created = ensureDefaultProfile();
+            if (created) setProfile(created);
+          }}
           className="rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-white"
         >
-          Choose a profile
+          Criar perfil padrão
         </button>
       </Panel>
     );
@@ -278,17 +281,6 @@ function ProfilesPanel() {
             </div>
           ))}
         </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setProfile(null);
-            router.push(appUrl("/"));
-          }}
-          className="mt-4 rounded-md border border-white/20 px-4 py-2 text-[12.5px] text-white/80 transition hover:border-white hover:text-white"
-        >
-          Manage profiles &amp; add another
-        </button>
       </Panel>
     </div>
   );
