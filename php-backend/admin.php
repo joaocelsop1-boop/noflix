@@ -114,8 +114,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // salvo). Garante as colunas novas em bancos antigos.
     elseif ($action === 'save_payments') {
         $gw = $_POST['payment_gateway'] ?? 'mp';
-        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'pagbank'], true)) $gw = 'mp';
-        $stmt = $pdo->prepare("UPDATE settings SET payment_gateway = ?, mp_access_token = ?, pix_key = ?, pix_fixed_code = ?, pix_fixed_qr = ?, pix_beneficiary = ?, lynx_api_key = ?, lynx_webhook_secret = ?, efi_client_id = ?, efi_client_secret = ?, efi_cert_path = ?, efi_sandbox = ?, asaas_api_key = ?, asaas_sandbox = ?, nupay_merchant_key = ?, nupay_merchant_token = ?, nupay_sandbox = ?, infinity_client_id = ?, infinity_client_secret = ?, pagbank_token = ?, pagbank_sandbox = ? WHERE id = 1");
+        if ($gw === 'pagbank') $gw = 'picpay';
+        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'picpay'], true)) $gw = 'mp';
+        $stmt = $pdo->prepare("UPDATE settings SET payment_gateway = ?, mp_access_token = ?, pix_key = ?, pix_fixed_code = ?, pix_fixed_qr = ?, pix_beneficiary = ?, lynx_api_key = ?, lynx_webhook_secret = ?, efi_client_id = ?, efi_client_secret = ?, efi_cert_path = ?, efi_sandbox = ?, asaas_api_key = ?, asaas_sandbox = ?, nupay_merchant_key = ?, nupay_merchant_token = ?, nupay_sandbox = ?, infinity_client_id = ?, infinity_client_secret = ?, picpay_token = ? WHERE id = 1");
         $stmt->execute([
             $gw,
             trim($_POST['mp_access_token'] ?? ''),
@@ -136,8 +137,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             !empty($_POST['nupay_sandbox']) ? 1 : 0,
             trim($_POST['infinity_client_id'] ?? ''),
             trim($_POST['infinity_client_secret'] ?? ''),
-            trim($_POST['pagbank_token'] ?? ''),
-            !empty($_POST['pagbank_sandbox']) ? 1 : 0,
+            trim($_POST['picpay_token'] ?? ''),
         ]);
         $msg = "Pagamentos salvos! Gateway ativo: " . strtoupper($gw) . ". Use o botão \"Testar\" para conferir a chave antes de mandar o cliente pagar.";
     }
@@ -636,7 +636,7 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
             <div>
               <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Gateway de pagamento:</label>
               <select name="payment_gateway" id="payment_gateway" onchange="showGateway()" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm focus:border-cyan-400 focus:outline-none">
-                <?php $gwSel = $settings['payment_gateway'] ?? 'mp'; foreach (['mp' => 'Mercado Pago (Pix automático)', 'lynx' => 'LynxPix (Pix automático)', 'efi' => 'Efí — ex-Gerencianet (Pix automático)', 'asaas' => 'Asaas (Pix automático)', 'nupay' => 'NuPay — Nubank (paga no app, confirmação automática)', 'infinity' => 'InfinityPay (Pix automático, confirmação automática)', 'pagbank' => 'PagBank — PagSeguro (Pix automático, confirmação automática)', 'manual' => 'Pix fixo (manual — você aprova na aba Vendas & Pix)'] as $v => $l): ?>
+                <?php $gwSel = $settings['payment_gateway'] ?? 'mp'; if ($gwSel === 'pagbank') $gwSel = 'picpay'; foreach (['mp' => 'Mercado Pago (Pix automático)', 'lynx' => 'LynxPix (Pix automático)', 'efi' => 'Efí — ex-Gerencianet (Pix automático)', 'asaas' => 'Asaas (Pix automático)', 'nupay' => 'NuPay — Nubank (paga no app, confirmação automática)', 'infinity' => 'InfinityPay (Pix automático, confirmação automática)', 'picpay' => 'PicPay (paga no app, confirmação automática)', 'manual' => 'Pix fixo (manual — você aprova na aba Vendas & Pix)'] as $v => $l): ?>
                 <option value="<?= $v ?>" <?= $gwSel === $v ? 'selected' : '' ?>><?= $l ?></option>
                 <?php endforeach; ?>
               </select>
@@ -720,13 +720,12 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
               <p class="text-[11px] text-gray-500 mt-1">Onde pegar: painel do InfinityPay (infinitypay.inf.br) → Chaves de API → criar uma chave. <b class="text-gray-300">O modo (Teste ou Produção) vem da própria chave.</b> Com a chave de Teste dá pra simular o pagamento e ver o plano ativar sozinho, sem dinheiro de verdade.</p>
             </div>
 
-            <div id="gw-pagbank" class="gw-section space-y-4 pt-2 border-t border-gray-800 hidden">
+            <div id="gw-picpay" class="gw-section space-y-4 pt-2 border-t border-gray-800 hidden">
               <div>
-                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Token de API do PagBank:</label>
-                <input type="password" name="pagbank_token" id="pagbank_token" value="<?= htmlspecialchars($settings['pagbank_token'] ?? '') ?>" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
-                <p class="text-[11px] text-gray-500 mt-1">Onde pegar: portal do desenvolvedor PagBank (dev.pagseguro.com) → gerar o token de API. <b class="text-gray-300">O checkout pede o CPF do cliente (o PagBank exige).</b> O token de produção só existe depois da homologação no PagBank — enquanto não homologar, use o token de sandbox com o ambiente de testes marcado.</p>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Token de API do PicPay (x-picpay-token):</label>
+                <input type="password" name="picpay_token" id="picpay_token" value="<?= htmlspecialchars($settings['picpay_token'] ?? '') ?>" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
+                <p class="text-[11px] text-gray-500 mt-1">Onde pegar: Painel Lojista PicPay (painel-negocios.picpay.com) → Integrações → Gerar Tokens → copie o <b class="text-gray-300">x-picpay-token</b>. <b class="text-gray-300">O checkout pede o CPF do cliente (o PicPay exige).</b> O cliente paga no app PicPay (saldo ou cartão) e o plano ativa sozinho quando ele paga.</p>
               </div>
-              <label class="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" name="pagbank_sandbox" id="pagbank_sandbox" value="1" <?= !empty($settings['pagbank_sandbox']) ? 'checked' : '' ?> class="accent-cyan-400"> Ambiente de testes (sandbox — token de sandbox)</label>
             </div>
 
             <div class="pt-2 border-t border-gray-800">
@@ -785,7 +784,7 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
       var gw = document.getElementById('payment_gateway').value;
       var fd = new FormData();
       fd.append('gateway', gw);
-      ['mp_access_token','lynx_api_key','efi_client_id','efi_client_secret','efi_cert_path','asaas_api_key','nupay_merchant_key','nupay_merchant_token','infinity_client_id','infinity_client_secret','pagbank_token','pix_key','pix_fixed_code','pix_fixed_qr'].forEach(function (id) {
+      ['mp_access_token','lynx_api_key','efi_client_id','efi_client_secret','efi_cert_path','asaas_api_key','nupay_merchant_key','nupay_merchant_token','infinity_client_id','infinity_client_secret','picpay_token','pix_key','pix_fixed_code','pix_fixed_qr'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) fd.append(id, el.value);
       });
@@ -793,8 +792,6 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
       if (sb && sb.checked) fd.append('asaas_sandbox', '1');
       var nps = document.getElementById('nupay_sandbox');
       if (nps && nps.checked) fd.append('nupay_sandbox', '1');
-      var pbs = document.getElementById('pagbank_sandbox');
-      if (pbs && pbs.checked) fd.append('pagbank_sandbox', '1');
       box.classList.remove('hidden');
       box.textContent = 'Testando…';
       try {

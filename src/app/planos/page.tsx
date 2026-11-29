@@ -49,6 +49,7 @@ export default function PlanosPage() {
   const payCode = order?.pix_code || order?.pix_fixed_code || null;
   const isManual = order?.mode === "manual";
   const isNuPay = order?.mode === "nupay";
+  const isPicPay = order?.mode === "picpay";
   const manualEmpty =
     isManual && !payQr && !payCode && !order?.pix_key;
 
@@ -137,10 +138,10 @@ export default function PlanosPage() {
   const subscribe = async (plan: PanelPlan) => {
     setOrderError(null);
     setApproved(false);
-    /* tudo42: NuPay e PagBank exigem o CPF do cliente — sem ele o
+    /* tudo42: NuPay e PicPay exigem o CPF do cliente — sem ele o
        pagamento nem é criado. Valida antes de chamar o servidor. */
     const digits = cpf.replace(/\D/g, "");
-    if ((paymentGateway === "nupay" || paymentGateway === "pagbank") && digits.length !== 11) {
+    if ((paymentGateway === "nupay" || paymentGateway === "picpay") && digits.length !== 11) {
       setOrderError("Informe o CPF (11 dígitos) para pagar.");
       return;
     }
@@ -207,8 +208,8 @@ export default function PlanosPage() {
             <p className="mt-8 text-sm text-white/50">Carregando planos…</p>
           )}
 
-          {/* tudo42: CPF — só aparece quando o gateway é NuPay ou PagBank (os dois exigem o CPF de quem paga) */}
-          {(paymentGateway === "nupay" || paymentGateway === "pagbank") && (
+          {/* tudo42: CPF — só aparece quando o gateway é NuPay ou PicPay (os dois exigem o CPF de quem paga) */}
+          {(paymentGateway === "nupay" || paymentGateway === "picpay") && (
             <div className="mx-auto mt-6 max-w-md">
               <label htmlFor="cpf" className="block text-left text-xs font-semibold uppercase tracking-[0.14em] text-white/50">
                 CPF (para pagar)
@@ -225,7 +226,7 @@ export default function PlanosPage() {
                 placeholder="000.000.000-00"
                 className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-[#e50914] focus:outline-none"
               />
-              <p className="mt-1.5 text-left text-xs text-white/45">{paymentGateway === "nupay" ? "O NuPay exige o CPF de quem paga. O pagamento é autorizado no app do Nubank e o plano libera sozinho." : "O PagBank exige o CPF de quem paga. O plano libera sozinho assim que o pagamento for confirmado."}</p>
+              <p className="mt-1.5 text-left text-xs text-white/45">{paymentGateway === "nupay" ? "O NuPay exige o CPF de quem paga. O pagamento é autorizado no app do Nubank e o plano libera sozinho." : "O PicPay exige o CPF de quem paga. O pagamento é feito no app PicPay e o plano libera sozinho."}</p>
             </div>
           )}
 
@@ -271,7 +272,7 @@ export default function PlanosPage() {
                         : "bg-white text-black hover:bg-white/85",
                     )}
                   >
-                    {ordering === plan.id ? (paymentGateway === "nupay" ? "Gerando pagamento…" : "Gerando Pix…") : selected ? "Gerar novo Pix" : "Assinar"}
+                    {ordering === plan.id ? ((paymentGateway === "nupay" || paymentGateway === "picpay") ? "Gerando pagamento…" : "Gerando Pix…") : selected ? "Gerar novo Pix" : "Assinar"}
                   </button>
                 </article>
               );
@@ -287,7 +288,7 @@ export default function PlanosPage() {
           {/* Pix do pedido */}
           {order?.ok && !approved && (
             <section className="mx-auto mt-10 max-w-lg rounded-xl border border-white/10 bg-[#0f1220] p-6 text-center">
-              <h2 className="text-lg font-bold text-white">{isNuPay ? "Pague com NuPay para liberar" : "Pague com Pix para liberar"}</h2>
+              <h2 className="text-lg font-bold text-white">{isNuPay ? "Pague com NuPay para liberar" : isPicPay ? "Pague com PicPay para liberar" : "Pague com Pix para liberar"}</h2>
               <p className="mt-1 text-sm text-white/55">
                 {orderPlan?.name} ·{" "}
                 <span className="font-semibold text-white">
@@ -315,6 +316,34 @@ export default function PlanosPage() {
                       O NuPay não devolveu o link de pagamento. Gere um novo pedido para tentar de novo.
                     </p>
                   )}
+                  <p className="mt-4 flex items-center justify-center gap-2 text-xs text-white/45">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                    Aguardando pagamento… conferimos automaticamente a cada 5 segundos.
+                  </p>
+                </>
+              ) : isPicPay ? (
+                <>
+                  {payQr ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={payQr}
+                      alt="QR Code PicPay"
+                      className="mx-auto mt-5 h-56 w-56 rounded-lg bg-white p-2"
+                    />
+                  ) : null}
+                  {order.payment_url ? (
+                    <a
+                      href={order.payment_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-5 block w-full rounded-md bg-[#21c25e] py-3 text-sm font-bold text-white transition hover:bg-[#1da851]"
+                    >
+                      Pagar com PicPay
+                    </a>
+                  ) : null}
+                  <p className="mt-3 text-sm text-white/60">
+                    Escaneie o QR com o app PicPay ou toque no botão. O plano libera sozinho assim que você pagar — não precisa avisar ninguém.
+                  </p>
                   <p className="mt-4 flex items-center justify-center gap-2 text-xs text-white/45">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
                     Aguardando pagamento… conferimos automaticamente a cada 5 segundos.

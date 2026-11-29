@@ -69,10 +69,9 @@ function get_settings($pdo) {
         'nupay_sandbox' => 0,
         'infinity_client_id' => '',
         'infinity_client_secret' => '',
-        // tudo42: PagBank (PagSeguro) — token de API + ambiente. O token de
-        // produção exige homologação no PagBank.
-        'pagbank_token' => '',
-        'pagbank_sandbox' => 0,
+        // tudo43: PicPay — token de API (x-picpay-token). Não tem sandbox;
+        // o token é o de produção do Painel Lojista.
+        'picpay_token' => '',
         // Suporte: contato mostrado no botão "Suporte" do app (menu da
         // conta e rodapé). Vazios = botão não aparece. O admin preenche
         // na aba Servidor Sigma, seção Suporte.
@@ -122,9 +121,8 @@ function ensure_payment_columns($pdo) {
         'nupay_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
         'infinity_client_id' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'infinity_client_secret' => "VARCHAR(255) NOT NULL DEFAULT ''",
-        // tudo42: PagBank.
-        'pagbank_token' => "VARCHAR(255) NOT NULL DEFAULT ''",
-        'pagbank_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
+        // tudo43: PicPay.
+        'picpay_token' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'support_whatsapp' => "VARCHAR(30) NOT NULL DEFAULT ''",
         'support_telegram' => "VARCHAR(100) NOT NULL DEFAULT ''",
         // tudo29: bot do Telegram que avisa o dono quando um título não

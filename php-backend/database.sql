@@ -34,8 +34,7 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `nupay_sandbox` TINYINT(1) NOT NULL DEFAULT 0,
   `infinity_client_id` VARCHAR(255) NOT NULL DEFAULT '',
   `infinity_client_secret` VARCHAR(255) NOT NULL DEFAULT '',
-  `pagbank_token` VARCHAR(255) NOT NULL DEFAULT '',
-  `pagbank_sandbox` TINYINT(1) NOT NULL DEFAULT 0,
+  `picpay_token` VARCHAR(255) NOT NULL DEFAULT '',
   `support_whatsapp` VARCHAR(30) NOT NULL DEFAULT '',
   `support_telegram` VARCHAR(100) NOT NULL DEFAULT '',
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP

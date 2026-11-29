@@ -583,74 +583,63 @@ function infinitypay_create_pix($settings, $amount, $description, $orderId) {
     ]];
 }
 
-// ---------- PagBank (PagSeguro): pedido Pix ----------
-// API Orders: base sandbox https://sandbox.api.pagseguro.com, produção
-// https://api.pagseguro.com. Auth: Bearer <token> (portal do desenvolvedor
-// PagBank). POST /orders {reference_id, customer {name, email, tax_id
-// (CPF só números)}, items [{name, quantity, unit_amount (centavos)}],
-// charges [{reference_id, amount {value (centavos), currency BRL},
-// payment_method {type: "PIX"}}]} → pedido ORDE_xxx + charges[0].id
-// (CHAR_xxx). QR: GET /charges/{id}/qrcodes → [{text (copia e cola),
-// links [{rel "QRCODE.PNG", href (imagem)}]}]. Status: GET /orders/{id}
-// → status ou charges[].status === 'PAID'. O cliente precisa do CPF
-// (tax_id) — o checkout pede quando o gateway é PagBank (igual ao NuPay).
-// O token de produção exige HOMOLOGAÇÃO no PagBank (sandbox → homologar →
-// produção); sem ela o token de produção não existe.
-function pagbank_create_pix($settings, $amount, $user, $document, $description, $extRef) {
-    $tok = trim($settings['pagbank_token'] ?? '');
-    if ($tok === '') return ['error' => true, 'message' => 'PagBank: token de API não configurado no admin (aba Pagamentos).'];
+// ---------- tudo43: PicPay ----------
+// PicPay E-commerce API pública: POST /payments com x-picpay-token.
+// Devolve paymentUrl (abre o app PicPay) + qrcode {content, base64}.
+// O cliente paga no app PicPay (saldo ou cartão). A confirmação é por
+// polling (GET /payments/{referenceId}/status) — sem webhook.
+function picpay_create_payment($settings, $amount, $user, $document, $description, $extRef) {
+    $tok = trim($settings['picpay_token'] ?? '');
+    if ($tok === '') return ['error' => true, 'message' => 'PicPay: token de API não configurado no admin (aba Pagamentos).'];
     $cpf = preg_replace('/\D+/', '', (string)$document);
-    if (strlen($cpf) !== 11) return ['error' => true, 'message' => 'PagBank: informe um CPF válido (11 dígitos) para pagar.'];
-    $base = !empty($settings['pagbank_sandbox']) ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
-    $h = ['Authorization: Bearer ' . $tok, 'Content-Type: application/json', 'Accept: application/json'];
-    $cents = (int)round((float)$amount * 100);
+    if (strlen($cpf) !== 11) return ['error' => true, 'message' => 'PicPay: informe um CPF válido (11 dígitos) para pagar.'];
+    // Nome do cliente: primeiro + último (o PicPay exige os dois).
+    $name = trim((string)($user['name'] ?? 'Cliente'));
+    $parts = preg_split('/\s+/', $name, -1, PREG_SPLIT_NO_EMPTY);
+    $first = $parts[0] ?? 'Cliente';
+    $last = count($parts) > 1 ? implode(' ', array_slice($parts, 1)) : $first;
+    $phone = preg_replace('/\D+/', '', (string)($user['whatsapp'] ?? ''));
+    if ($phone !== '' && strlen($phone) <= 11) $phone = '+55' . $phone;
+    $h = ['x-picpay-token: ' . $tok, 'Content-Type: application/json', 'Accept: application/json'];
+    // callbackUrl é obrigatório na API (o PicPay avisa por POST quando o
+    // status muda). Não usamos webhook — a confirmação é por polling no
+    // order_status — mas a URL precisa existir e devolver 200. returnUrl é
+    // para onde o cliente volta depois de pagar no app.
+    $appUrl = 'https://cineplus.shop/app';
     $body = [
-        'reference_id' => $extRef,
-        'customer' => [
-            'name' => mb_substr(trim((string)($user['name'] ?? 'Cliente')), 0, 70),
+        'referenceId' => $extRef,
+        'callbackUrl' => $appUrl . '/api/panel/picpay-callback',
+        'returnUrl' => $appUrl . '/planos',
+        'value' => (float)$amount,
+        'buyer' => [
+            'firstName' => mb_substr($first, 0, 60),
+            'lastName' => mb_substr($last, 0, 60),
+            'document' => $cpf,
             'email' => (string)($user['email'] ?? ''),
-            'tax_id' => $cpf,
+            'phone' => $phone,
         ],
-        'items' => [[
-            'name' => mb_substr($description, 0, 100),
-            'quantity' => 1,
-            'unit_amount' => $cents,
-        ]],
-        'charges' => [[
-            'reference_id' => $extRef,
-            'amount' => ['value' => $cents, 'currency' => 'BRL'],
-            'payment_method' => ['type' => 'PIX'],
-        ]],
     ];
-    $r = gw_http($base . '/orders', 'POST', $h, $body);
-    if ($r['error']) return ['error' => true, 'message' => 'PagBank: ' . $r['message']];
-    if ($r['code'] === 401) return ['error' => true, 'message' => 'PagBank: token inválido ou expirado. Gere um novo no portal do desenvolvedor PagBank.'];
+    $r = gw_http('https://appws.picpay.com/ecommerce/public/payments', 'POST', $h, $body);
+    if ($r['error']) return ['error' => true, 'message' => 'PicPay: ' . $r['message']];
+    if ($r['code'] === 401 || $r['code'] === 403) return ['error' => true, 'message' => 'PicPay: token inválido ou sem permissão. Gere um novo no Painel Lojista PicPay → Integrações.'];
     $d = $r['data'];
-    $orderId = (string)($d['id'] ?? '');
-    $chargeId = (string)($d['charges'][0]['id'] ?? '');
-    if ($r['code'] < 200 || $r['code'] >= 300 || $orderId === '' || $chargeId === '') {
-        $m = (string)(($d['error_messages'][0]['description'] ?? $d['message'] ?? ''));
-        return ['error' => true, 'message' => 'PagBank recusou (HTTP ' . $r['code'] . ')' . ($m !== '' ? ': ' . mb_substr($m, 0, 140) : '.')];
+    $payUrl = (string)($d['paymentUrl'] ?? '');
+    $qrContent = (string)($d['qrcode']['content'] ?? '');
+    $qrB64 = (string)($d['qrcode']['base64'] ?? '');
+    if ($r['code'] < 200 || $r['code'] >= 300 || ($payUrl === '' && $qrB64 === '')) {
+        $m = (string)(($d['message'] ?? $d['error'] ?? ''));
+        return ['error' => true, 'message' => 'PicPay recusou (HTTP ' . $r['code'] . ')' . ($m !== '' ? ': ' . mb_substr($m, 0, 140) : '.')];
     }
-    // QR Code do Pix: GET /charges/{id}/qrcodes → text (copia e cola) +
-    // link da imagem (QRCODE.PNG). Sem imagem, o front gera o QR a partir
-    // do código (o copia e cola continua funcionando).
-    $qr = gw_http($base . '/charges/' . rawurlencode($chargeId) . '/qrcodes', 'GET', $h);
-    $text = '';
+    // A imagem do QR vem como base64 puro — vira data URI p/ o front exibir.
     $img = '';
-    if (!$qr['error'] && $qr['code'] >= 200 && $qr['code'] < 300) {
-        $list = is_array($qr['data']) ? $qr['data'] : [];
-        $first = $list[0] ?? [];
-        $text = (string)($first['text'] ?? '');
-        foreach ((array)($first['links'] ?? []) as $lnk) {
-            if (stripos((string)($lnk['rel'] ?? ''), 'PNG') !== false && !empty($lnk['href'])) { $img = (string)$lnk['href']; break; }
-        }
+    if ($qrB64 !== '') {
+        $img = str_starts_with($qrB64, 'data:') ? $qrB64 : 'data:image/png;base64,' . $qrB64;
     }
-    if ($text === '') return ['error' => true, 'message' => 'PagBank: pedido criado, mas o QR Code não voltou. Tente de novo.'];
     return ['error' => false, 'data' => [
-        'qr_code' => $text,
+        'qr_code' => $qrContent,
         'qr_code_base64' => $img,
-        'charge_id' => $orderId,
+        'charge_id' => $extRef,
+        'payment_url' => $payUrl,
     ]];
 }
 
@@ -730,17 +719,19 @@ function gateway_paid_status($gw, $settings, $ref) {
         if ($r['error'] || $r['code'] >= 400) return false;
         return ($r['data']['status'] ?? '') === 'paid';
     }
-    if ($gw === 'pagbank') {
-        $tok = trim($settings['pagbank_token'] ?? '');
+    if ($gw === 'picpay') {
+        $tok = trim($settings['picpay_token'] ?? '');
         if ($tok === '') return false;
-        $base = !empty($settings['pagbank_sandbox']) ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
-        $r = gw_http($base . '/orders/' . rawurlencode($ref), 'GET', ['Authorization: Bearer ' . $tok, 'Accept: application/json']);
+        // O status é consultado pelo referenceId (o nosso $extRef, guardado
+        // como gateway_ref). 'paid' = cliente autorizou; 'completed' = valor
+        // liquidado. Os dois liberam o plano.
+        $r = gw_http('https://appws.picpay.com/ecommerce/public/payments/' . rawurlencode($ref) . '/status', 'GET', [
+            'x-picpay-token: ' . $tok,
+            'Accept: application/json',
+        ]);
         if ($r['error'] || $r['code'] >= 400) return false;
-        if (($r['data']['status'] ?? '') === 'PAID') return true;
-        foreach ((array)($r['data']['charges'] ?? []) as $ch) {
-            if (($ch['status'] ?? '') === 'PAID') return true;
-        }
-        return false;
+        $st = strtolower((string)($r['data']['status'] ?? ''));
+        return in_array($st, ['paid', 'completed'], true);
     }
     return false;
 }
@@ -895,7 +886,7 @@ switch ($action) {
         break;
 
     case 'create_order':
-        // tudo42-fix: o gateway pode ser lento (sandbox do PagBank ~14s
+        // tudo42-fix: o gateway pode ser lento (um gateway externo levou ~14s
         // por chamada, 2 chamadas seguidas). Dá 60s p/ o PHP não morrer
         // no max_execution_time padrão (30s) no meio da criação do Pix.
         if (function_exists('set_time_limit')) set_time_limit(60);
@@ -917,9 +908,12 @@ switch ($action) {
         // para manual (comportamento antigo); os outros sem credencial
         // devolvem erro legível — nunca caem em silêncio para o manual.
         $gw = (string)($settings['payment_gateway'] ?? 'mp');
-        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'pagbank'], true)) $gw = 'mp';
+        // tudo43: o PagBank foi removido — quem ainda tinha 'pagbank' salvo
+        // vira PicPay automaticamente (é só colar o token do PicPay no admin).
+        if ($gw === 'pagbank') $gw = 'picpay';
+        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'picpay'], true)) $gw = 'mp';
         if ($gw === 'mp' && empty($settings['mp_access_token'])) $gw = 'manual';
-        // CPF do checkout — NuPay e PagBank exigem (shopper.document /
+        // CPF do checkout — NuPay e PicPay exigem (shopper.document /
         // tax_id). Os outros gateways ignoram.
         $document = trim((string)api_post_field('document', ''));
         // "Gerar novo Pix": o usuário pediu um QR novo — pula o reaproveitamento
@@ -977,13 +971,8 @@ switch ($action) {
             $res = nupay_create_payment($settings, (float)$plan['price'], $user, $document, $desc, $extRef);
         } elseif ($gw === 'infinity') {
             $res = infinitypay_create_pix($settings, (float)$plan['price'], $desc, $orderId);
-        } elseif ($gw === 'pagbank') {
-            // Camuflagem: no extrato do cliente não pode aparecer que é app
-            // de filmes — a descrição enviada ao PagBank é genérica (só o
-            // plano, sem "CinePlus" nem "filme"). O nome do recebedor que
-            // aparece no extrato é o nome da conta PagBank (definido na
-            // conta, não na API).
-            $res = pagbank_create_pix($settings, (float)$plan['price'], $user, $document, 'Assinatura ' . $plan['name'], $extRef);
+        } elseif ($gw === 'picpay') {
+            $res = picpay_create_payment($settings, (float)$plan['price'], $user, $document, $desc, $extRef);
         } else { // asaas
             $res = asaas_create_pix(($settings['asaas_api_key'] ?? ''), !empty($settings['asaas_sandbox']), (float)$plan['price'], $user['email'], (string)($user['name'] ?? ''), $desc, $extRef);
         }
@@ -1020,7 +1009,8 @@ switch ($action) {
         api_require_admin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') api_error('Método inválido.', 405);
         $gwT = trim((string)api_post_field('gateway', (string)($settings['payment_gateway'] ?? 'mp')));
-        if (!in_array($gwT, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'pagbank'], true)) $gwT = 'mp';
+        if ($gwT === 'pagbank') $gwT = 'picpay';
+        if (!in_array($gwT, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'picpay'], true)) $gwT = 'mp';
         // Permite testar os valores DIGITADOS no formulário (ainda não
         // salvos): o admin cola a chave, testa, e só depois salva.
         $tok = function ($key) use ($settings) {
@@ -1095,15 +1085,16 @@ switch ($action) {
                 : ['ok' => true, 'message' => 'Credenciais do InfinityPay válidas. O Pix vai gerar o QR de verdade.']);
             break;
         }
-        if ($gwT === 'pagbank') {
-            $t = $tok('pagbank_token');
-            if ($t === '') { echo json_encode(['ok' => false, 'error' => 'Cole o token de API do PagBank.']); break; }
-            $sandbox = api_post_field('pagbank_sandbox', '') !== '' ? (bool)api_post_field('pagbank_sandbox') : !empty($settings['pagbank_sandbox']);
-            $base = $sandbox ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
-            $r = gw_http($base . '/balance', 'GET', ['Authorization: Bearer ' . $t, 'Accept: application/json']);
-            if ($r['error']) { echo json_encode(['ok' => false, 'error' => 'PagBank sem resposta.']); break; }
-            if ($r['code'] === 401) { echo json_encode(['ok' => false, 'error' => 'Token inválido ou expirado. Gere um novo no portal do desenvolvedor PagBank.']); break; }
-            echo json_encode(['ok' => true, 'message' => 'Token do PagBank válido (' . ($sandbox ? 'sandbox' : 'produção') . ').']);
+        if ($gwT === 'picpay') {
+            $t = $tok('picpay_token');
+            if ($t === '') { echo json_encode(['ok' => false, 'error' => 'Cole o token de API do PicPay (x-picpay-token).']); break; }
+            // GET /payments/{ref}/status com um referenceId inexistente:
+            // token válido devolve 404 (não achou o pagamento); token
+            // inválido devolve 401.
+            $r = gw_http('https://appws.picpay.com/ecommerce/public/payments/cineplus-teste/status', 'GET', ['x-picpay-token: ' . $t, 'Accept: application/json']);
+            if ($r['error']) { echo json_encode(['ok' => false, 'error' => 'PicPay sem resposta.']); break; }
+            if ($r['code'] === 401 || $r['code'] === 403) { echo json_encode(['ok' => false, 'error' => 'Token inválido ou sem permissão. Gere um novo no Painel Lojista PicPay → Integrações.']); break; }
+            echo json_encode(['ok' => true, 'message' => 'Token do PicPay válido. O cliente vai pagar no app PicPay.']);
             break;
         }
         // asaas
@@ -1258,7 +1249,7 @@ switch ($action) {
         // tudo42: confirmação automática. Pedido pendente com referência do
         // gateway → pergunta ao gateway (no máximo 1x a cada 15s) se foi
         // pago; se sim, aprova e ativa o plano sozinho.
-        if ($ord['status'] === 'pending' && !empty($ord['gateway_ref']) && in_array($ord['gateway'], ['mp', 'lynx', 'efi', 'asaas', 'nupay', 'infinity', 'pagbank'], true)) {
+        if ($ord['status'] === 'pending' && !empty($ord['gateway_ref']) && in_array($ord['gateway'], ['mp', 'lynx', 'efi', 'asaas', 'nupay', 'infinity', 'picpay'], true)) {
             $last = $ord['gateway_checked_at'] ?? null;
             $due = !$last || (time() - strtotime((string)$last)) >= 15;
             if ($due) {
@@ -1295,7 +1286,7 @@ switch ($action) {
             // quando o dono configurou token + chat ID no admin.
             'reportBroken' => trim((string)($settings['telegram_notify_token'] ?? '')) !== '' && trim((string)($settings['telegram_notify_chat_id'] ?? '')) !== '',
             // tudo42: gateway de pagamento ativo — o checkout pede o CPF
-            // quando é NuPay ou PagBank (os dois exigem o CPF do cliente).
+            // quando é NuPay ou PicPay (os dois exigem o CPF do cliente).
             'paymentGateway' => (string)($settings['payment_gateway'] ?? 'mp'),
         ]);
         break;
