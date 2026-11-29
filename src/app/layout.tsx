@@ -164,28 +164,93 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             entra em loop). tudo28: o flag único do tudo27 não bastava —
             depois de um deploy, vários chunks podem falhar na mesma
             sessão, um por rota navegada.
-            tudoMineTV3 (P1): sonda de hidratação — o bug "UI morta após
-            sessão encerrada + novo login" (29/11, celular, junior) não
-            tem causa reproduzível no código: a derrubada da sessão é
-            intencional (limite de telas), a flag sessionEnded é
-            por-request, o login dá reload completo e nenhum overlay/
-            interceptor/estado persistido pode matar os cliques com o
-            React vivo. A hipótese restante é falha de hidratação/
-            montagem do React naquele carregamento (ou falha de entrega
-            de clique da sessão de teste — o mesmo sintoma apareceu na
-            sessão emulada das 18:49 sem nenhuma mudança de estado).
-            Esta sonda fecha o buraco: o BootKiller marca
-            window.__nfHydrated=true assim que um efeito do React roda
-            (só acontece após hidratação bem-sucedida); se 8s depois
-            do load a flag ainda não estiver marcada (aba visível,
-            documento completo), grava o diagnóstico em
-            sessionStorage 'nf-last-error' e recarrega com o mesmo
-            orçamento do reload de chunk (até 5 por sessão, 2s entre
-            eles — nunca entra em loop). Uma UI morta por hidratação
-            travada passa a se recuperar sozinha em vez de ficar muda. */}
+            tudoMineTV4: a premissa da sonda acima estava errada — o bug
+            de 29/11 NÃO é hidratação travada (o React está vivo, o herói
+            gira, e a recuperação automática foi testada 3× sem funcionar).
+            A causa provada Nº 1 é o orçamento: o once() antigo tinha teto
+            de 5 reloads TOTAIS por sessão e a aba do Chrome dele está viva
+            desde ~16:00 atravessando ~10 deploys — esgotou, e a sonda
+            detectava sem recarregar. O script novo alinha o once() ao
+            auto-reload.ts (teto por URL 5 + global 20), dá à sonda
+            orçamento próprio (3/URL, 6 total), zera os contadores quando
+            o hash do chunk principal muda (deploy novo = orçamento novo),
+            repõe o orçamento da URL numa carga saudável e re-arma a sonda
+            na volta da visibilidade + retry em 15s. A causa Nº 2 (controles
+            que morrem DEPOIS da hidratação) é coberta pelo
+            InteractionWatchdog — a sonda aqui só cobre "o React nunca
+            hidratou". */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var F='nf-chunk-reload-done';function bad(m){m=(m||'').toLowerCase();return m.indexOf('loading chunk')>-1||m.indexOf('chunkloaderror')>-1||m.indexOf('failed to fetch dynamically imported module')>-1||m.indexOf('importing a module script failed')>-1||m.indexOf('unable to load')>-1||m.indexOf('load failed')>-1;}function once(){try{var n=Number(sessionStorage.getItem('nf-chunk-reload-count')||'0')||0;var at=Number(sessionStorage.getItem('nf-chunk-reload-at')||'0')||0;var now=Date.now();if(n>=5||now-at<2000)return;sessionStorage.setItem('nf-chunk-reload-count',String(n+1));sessionStorage.setItem('nf-chunk-reload-at',String(now));sessionStorage.setItem(F,'1');}catch(e){return;}window.location.reload();}window.addEventListener('error',function(e){var t=e.target;if((t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))||bad(e.message||''))once();},true);window.addEventListener('unhandledrejection',function(e){var r=e.reason;var m=typeof r==='string'?r:(r&&r.message)||'';if(bad(m))once();});window.addEventListener('load',function(){setTimeout(function(){try{if(window.__nfHydrated)return;if(document.visibilityState!=='visible')return;if(document.readyState!=='complete')return;try{sessionStorage.setItem('nf-last-error',JSON.stringify({message:'tudoMineTV3: hidratação não completou em 8s após o load — React não montou, UI pode estar sem resposta',url:location.href,at:new Date().toISOString(),ua:navigator.userAgent}));}catch(e){}once();}catch(e){}},8000);});}catch(e){}})();`,
+            __html: `(function(){try{
+var F='nf-chunk-reload-done';
+var GAP=2000;
+function num(k){try{return Number(sessionStorage.getItem(k)||'0')||0;}catch(e){return 0;}}
+function set(k,v){try{sessionStorage.setItem(k,String(v));}catch(e){}}
+function uk(){return location.pathname+location.search;}
+function bad(m){m=(m||'').toLowerCase();return m.indexOf('loading chunk')>-1||m.indexOf('chunkloaderror')>-1||m.indexOf('failed to fetch dynamically imported module')>-1||m.indexOf('importing a module script failed')>-1||m.indexOf('unable to load')>-1||m.indexOf('load failed')>-1;}
+function buildKey(){try{var s=document.querySelector('script[src*="chunks/webpack-"]')||document.querySelector('script[src*="/_next/static/chunks/"]');return s?s.getAttribute('src'):'';}catch(e){return '';}}
+function resetCountersIfNewBuild(){
+  var bk=buildKey();
+  if(!bk)return;
+  var prev=null;
+  try{prev=sessionStorage.getItem('nf-build-chunk');}catch(e){}
+  if(prev&&prev!==bk){
+    try{
+      var drop=[];
+      for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);if(!k)continue;if(k==='nf-chunk-reload-total'||k==='nf-hydration-reload-total'||k==='nf-dead-controls-total'||k.indexOf('nf-chunk-reload-count')===0||k.indexOf('nf-hydration-reload-count')===0||k.indexOf('nf-dead-controls-reload:')===0)drop.push(k);}
+      for(var j=0;j<drop.length;j++){try{sessionStorage.removeItem(drop[j]);}catch(e){}}
+      try{sessionStorage.removeItem('nf-chunk-reload-at');sessionStorage.removeItem('nf-dead-controls-at');}catch(e){}
+    }catch(e){}
+  }
+  try{sessionStorage.setItem('nf-build-chunk',bk);}catch(e){}
+}
+function once(){
+  resetCountersIfNewBuild();
+  var now=Date.now();
+  if(now-num('nf-chunk-reload-at')<GAP)return;
+  var k='nf-chunk-reload-count:'+uk();
+  if(num(k)>=5)return;
+  if(num('nf-chunk-reload-total')>=20)return;
+  set(k,num(k)+1);set('nf-chunk-reload-total',num('nf-chunk-reload-total')+1);set('nf-chunk-reload-at',now);set(F,'1');
+  window.location.reload();
+}
+function onceHydration(){
+  resetCountersIfNewBuild();
+  var now=Date.now();
+  if(now-num('nf-chunk-reload-at')<GAP)return;
+  var k='nf-hydration-reload-count:'+uk();
+  if(num(k)>=3)return;
+  if(num('nf-hydration-reload-total')>=6)return;
+  set(k,num(k)+1);set('nf-hydration-reload-total',num('nf-hydration-reload-total')+1);set('nf-chunk-reload-at',now);
+  window.location.reload();
+}
+function probe(){
+  try{
+    resetCountersIfNewBuild();
+    if(window.__nfHydrated){
+      try{sessionStorage.removeItem('nf-chunk-reload-count:'+uk());}catch(e){}
+      return 'ok';
+    }
+    if(document.visibilityState!=='visible')return 'hidden';
+    if(document.readyState!=='complete')return 'loading';
+    try{sessionStorage.setItem('nf-last-error',JSON.stringify({message:'tudoMineTV4: hidratação não completou em 8s após o load — React não montou, UI pode estar sem resposta',url:location.href,at:new Date().toISOString(),ua:navigator.userAgent}));}catch(e){}
+    onceHydration();
+    return 'done';
+  }catch(e){return 'done';}
+}
+window.addEventListener('error',function(e){var t=e.target;if((t&&(t.tagName==='SCRIPT'||t.tagName==='LINK'))||bad(e.message||''))once();},true);
+window.addEventListener('unhandledrejection',function(e){var r=e.reason;var m=typeof r==='string'?r:(r&&r.message)||'';if(bad(m))once();});
+window.addEventListener('load',function(){
+  setTimeout(function(){
+    var r=probe();
+    if(r==='hidden'||r==='loading'){
+      var retry=function(){var r2=probe();if(r2==='hidden'||r2==='loading')return;document.removeEventListener('visibilitychange',retry);};
+      document.addEventListener('visibilitychange',retry);
+      setTimeout(function(){probe();},15000);
+    }
+  },8000);
+});
+}catch(e){}})();`,
           }}
         />
         <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="" />

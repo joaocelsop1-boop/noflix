@@ -9,6 +9,7 @@ import { useStore } from "@/components/store";
 import { heroTitles, shortMeta } from "@/lib/catalog";
 import { cn } from "@/lib/cn";
 import { appUrl } from "@/lib/paths";
+import { ensureSessionAlive, sessionEndedLoginUrl } from "@/lib/panel";
 
 /** how long each banner holds the stage */
 const ROTATE_MS = 15000;
@@ -194,7 +195,16 @@ export function Billboard() {
               <motion.div variants={rise} className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
                 <button
                   type="button"
-                  onClick={() => router.push(appUrl(`/watch/${active.kind}/${active.slug}`))}
+                  onClick={() => {
+                    /* tudoMineTV4 (item 2): ver panel-home.tsx. */
+                    void ensureSessionAlive().then((alive) => {
+                      if (!alive) {
+                        window.location.replace(sessionEndedLoginUrl());
+                        return;
+                      }
+                      router.push(appUrl(`/watch/${active.kind}/${active.slug}`));
+                    });
+                  }}
                   className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
                 >
                   <span className="grid h-6 w-6 place-items-center rounded-full bg-white">

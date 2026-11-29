@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
-import { fetchPanelInfo, fetchPanelMe } from "@/lib/panel";
+import { ensureSessionAlive, fetchPanelInfo, fetchPanelMe, sessionEndedLoginUrl } from "@/lib/panel";
 import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import { cleanTitle, titleKey } from "@/lib/title-clean";
 import { useInViewOnce, useTmdbMeta, useTmdbMetas } from "@/lib/tmdb-client";
@@ -471,12 +471,18 @@ export function PanelPosterCard({
   const tapTimer = useRef<number | null>(null);
   const go = () => {
     if (playUrl) {
-      /* tudoTV4: "Continuar assistindo" vai direto ao play, sem passar
-         pelo modal — aquece o stream ANTES de navegar, senão o player
-         chega frio (o prefetch só existia no modal). A navegação não
-         muda; sem painel no entry, o prefetch é no-op. */
-      prefetchPanelStream(entry, watchProgress);
-      router.push(playUrl);
+      /* tudoMineTV4 (item 2): sessão derrubada só aparecia no reload —
+         o toque ia para um play cuja sessão já morreu e nada acontecia.
+         Revalida antes de navegar (cache de 60s em ensureSessionAlive);
+         sessão encerrada → aviso imediato, sem tocar no play. */
+      void ensureSessionAlive().then((alive) => {
+        if (!alive) {
+          window.location.replace(sessionEndedLoginUrl());
+          return;
+        }
+        prefetchPanelStream(entry, watchProgress);
+        router.push(playUrl);
+      });
     } else openPanel(entry);
   };
   const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1070,8 +1076,15 @@ function PanelContinueCard({
   const tapHandled = useRef(false);
   const tapTimer = useRef<number | null>(null);
   const go = () => {
-    prefetchPanelStream(entry, watchProgress);
-    router.push(playUrl);
+    /* tudoMineTV4 (item 2): ver o comentário no go() do PanelPosterCard. */
+    void ensureSessionAlive().then((alive) => {
+      if (!alive) {
+        window.location.replace(sessionEndedLoginUrl());
+        return;
+      }
+      prefetchPanelStream(entry, watchProgress);
+      router.push(playUrl);
+    });
   };
   const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "touch") return;

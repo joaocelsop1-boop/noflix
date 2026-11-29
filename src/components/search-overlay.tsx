@@ -8,7 +8,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { CloseIcon, SearchIcon } from "@/components/icons";
 import { useStore } from "@/components/store";
-import { fetchPanelMe } from "@/lib/panel";
+import { ensureSessionAlive, fetchPanelMe, sessionEndedLoginUrl } from "@/lib/panel";
 import { useInViewOnce, useTmdbMeta } from "@/lib/tmdb-client";
 import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
@@ -93,6 +93,19 @@ function panelPlayUrl(entry: CatalogueEntry): string {
      stream…"); série mantém o detalhe para escolher o episódio. */
   const resumeParam = type === "movie" ? "&resume=1" : "";
   return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(entry.name)}${yearParam}${resumeParam}`);
+}
+
+/** tudoMineTV4 (item 3): mesma regra dos títulos de cartão
+ * (captionTitleClass em panel-home.tsx) — até 3 linhas no celular, sem
+ * cortar palavra com "…" numa só linha; título longo usa fonte menor.
+ * No desktop volta a 1 linha com "…" (igual aos cartões). A meta abaixo
+ * continua em 1 linha (é só ano/tipo). */
+function topTitleClass(name: string): string {
+  if (name.length > 45)
+    return "block line-clamp-3 text-[12px] font-medium leading-snug text-white md:line-clamp-none md:truncate md:text-sm";
+  if (name.length > 30)
+    return "block line-clamp-3 text-[13px] font-medium leading-snug text-white md:line-clamp-none md:truncate md:text-sm";
+  return "block line-clamp-3 text-sm font-medium leading-snug text-white md:line-clamp-none md:truncate";
 }
 
 /**
@@ -254,15 +267,22 @@ export function SearchOverlay() {
   }, [pathname, setSearchOpen]);
 
   const openResult = (entry: CatalogueEntry) => {
-    navigatingRef.current = true;
-    setNavigating(true);
-    if (navigatingTimer.current) window.clearTimeout(navigatingTimer.current);
-    navigatingTimer.current = window.setTimeout(() => setNavigating(false), 8000);
-    /* tudoTV4: a busca vai direto ao play, sem passar pelo modal — aquece
-       o stream ANTES de navegar, senão o player chega frio. A navegação
-       não muda; sem painel no entry, o prefetch é no-op. */
-    prefetchPanelStream(entry, progress);
-    router.push(panelPlayUrl(entry));
+    /* tudoMineTV4 (item 2): ver panel-home.tsx. */
+    void ensureSessionAlive().then((alive) => {
+      if (!alive) {
+        window.location.replace(sessionEndedLoginUrl());
+        return;
+      }
+      navigatingRef.current = true;
+      setNavigating(true);
+      if (navigatingTimer.current) window.clearTimeout(navigatingTimer.current);
+      navigatingTimer.current = window.setTimeout(() => setNavigating(false), 8000);
+      /* tudoTV4: a busca vai direto ao play, sem passar pelo modal — aquece
+         o stream ANTES de navegar, senão o player chega frio. A navegação
+         não muda; sem painel no entry, o prefetch é no-op. */
+      prefetchPanelStream(entry, progress);
+      router.push(panelPlayUrl(entry));
+    });
   };
 
   return (
@@ -348,7 +368,7 @@ export function SearchOverlay() {
                             )}
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-medium text-white">
+                            <span className={topTitleClass(entry.name)}>
                               {entry.name}
                             </span>
                             <span className="block truncate text-xs text-white/45">

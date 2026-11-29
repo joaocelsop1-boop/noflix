@@ -7,6 +7,8 @@ import { TitleModal } from "@/components/title-modal";
 import { SearchOverlay } from "@/components/search-overlay";
 import { SoundNotice } from "@/components/sound-notice";
 import { CloudSync } from "@/components/cloud-sync";
+import { InteractionWatchdog } from "@/components/interaction-watchdog";
+import { SessionWatchdog } from "@/components/session-watchdog";
 import { useStore } from "@/components/store";
 import { ChatIcon, CloseIcon } from "@/components/icons";
 import { supportOptions } from "@/lib/support";
@@ -104,10 +106,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
      um detalhe interno: a store cria um padrão silencioso na hidratação
      (tudo40) e nenhum lugar abre mais essa tela. */
   return (
-    <>
+    <InteractionWatchdog>
       {children}
 
       <CloudSync />
+      <SessionWatchdog />
 
       <SupportFloat />
 
@@ -131,6 +134,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </AnimatePresence>
       </div>
-    </>
+    </InteractionWatchdog>
   );
 }

@@ -7,7 +7,7 @@
  * backend PHP nem nas rotas de API do servidor.
  */
 
-import { apiUrl } from "./paths";
+import { apiUrl, appUrl } from "./paths";
 import { cleanTitle, titleKey } from "./title-clean";
 import type { CatalogueEntry } from "./catalogue";
 
@@ -212,6 +212,31 @@ export async function fetchPanelMe(): Promise<PanelMe | null> {
   } catch {
     return null;
   }
+}
+
+/** tudoMineTV4 (item 2): sessão revalidada na interação. O `me` do
+ * cliente é buscado uma vez no mount (usePanelMe) — se outro aparelho
+ * entra depois, o cliente continua achando que está logado e o toque
+ * num cartão navega para um play cuja sessão já morreu (o middleware
+ * só age no reload/RSC). Cache curto (60s) em módulo: no máximo um
+ * /api/panel/me extra por minuto de toques. */
+let lastSessionCheckAt = 0;
+let lastSessionAlive = true;
+
+export async function ensureSessionAlive(): Promise<boolean> {
+  const now = Date.now();
+  if (now - lastSessionCheckAt < 60_000) return lastSessionAlive;
+  lastSessionCheckAt = now;
+  const me = await fetchPanelMe();
+  // Rede falhou (me null) — fail-open: não derruba o usuário por um
+  // erro de rede; o middleware/player decide na navegação.
+  lastSessionAlive = me === null ? true : me.loggedIn === true && !me.sessionEnded;
+  return lastSessionAlive;
+}
+
+/** URL do aviso de sessão encerrada (mesmo destino do middleware). */
+export function sessionEndedLoginUrl(): string {
+  return appUrl("/login?session=ended");
 }
 
 export async function panelLogin(
