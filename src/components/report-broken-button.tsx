@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { apiUrl } from "@/lib/paths";
 
 export type ReportBrokenInfo = {
   /** nome do título como aparece no detalhe */
@@ -116,7 +117,7 @@ export function ReportBrokenButton({
     setState("sending");
     setFailDetail(null);
     try {
-      const res = await fetch("/api/report-broken", {
+      const res = await fetch(apiUrl("/api/report-broken"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
