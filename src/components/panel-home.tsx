@@ -900,7 +900,7 @@ export function PanelHome({ data }: { data: PanelHomeData }) {
             cobria as bolinhas circulares (o clique não chegava nelas e
             elas tampavam o topo do Top 10). As fileiras começam abaixo
             do herói; as bolinhas têm espaço próprio dentro dele. */}
-        <div className="relative z-10 pb-10">
+        <div className="relative z-10 pb-20">
           {/* tudo26: "Continuar assistindo" LOGO ABAIXO DO HERÓI, no topo
               da home (igual à Netflix) — o cliente vê de cara quando entra.
               Só aparece quando há algo para continuar. */}

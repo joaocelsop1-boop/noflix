@@ -33,7 +33,7 @@ const SCRIPT = `(function(){
   } catch (e) {
     /* private mode: still show it, the CSS timeout below cleans up */
   }
-  window.setTimeout(kill, 900); /* tudo27: intro 1,5s -> 0,9s — o splash não pode cobrir conteúdo carregado; o BootKiller tira antes, na hidratação, e este timer é só o teto */
+  window.setTimeout(kill, 2100); /* tudo48: 0,9s -> 2,1s — o nome "CinePlus" precisa aparecer com o efeito (sobe, brilha, some) antes do splash sair; antes o BootKiller matava na hidratação e ninguém via o efeito */
 })();`;
 
 export function BootIntro() {

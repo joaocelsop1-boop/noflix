@@ -31,7 +31,7 @@ export const viewport: Viewport = {
  */
 const CRITICAL_CSS = `
 html,body{background:#141414;color:#fff;margin:0;min-height:100%}
-#nf-boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#000;animation:nf-boot-out .5s ease-in 0.9s forwards}
+#nf-boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#000;animation:nf-boot-out .5s ease-in 1.6s forwards}
 .nf-boot-glow{position:absolute;width:70vmin;height:70vmin;border-radius:9999px;background:rgba(229,9,20,.35);filter:blur(130px);opacity:0;animation:nf-boot-glow 2.4s ease-in-out forwards}
 .nf-boot-bars{position:absolute;display:flex;align-items:center;gap:8px;height:120px}
 .nf-boot-bars i{display:block;width:14px;height:100%;border-radius:2px;background:#e50914;transform:scaleY(0);transform-origin:center;animation:nf-boot-bar 1.5s ease-in-out forwards}
