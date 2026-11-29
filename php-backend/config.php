@@ -93,6 +93,7 @@ function get_settings($pdo) {
     ensure_payment_columns($pdo);
     ensure_user_columns($pdo);
     ensure_sessions_schema($pdo);
+    ensure_catalog_schema($pdo);
     $stmt = $pdo->query("SELECT * FROM settings WHERE id = 1 LIMIT 1");
     $row = $stmt->fetch();
     if (!$row) return $defaults;
@@ -197,6 +198,36 @@ function ensure_sessions_schema($pdo) {
         if (!$exists) $pdo->exec("ALTER TABLE plans ADD COLUMN screens INT NOT NULL DEFAULT 1");
     } catch (Throwable $e) {
         error_log('ensure_sessions_schema: ' . $e->getMessage());
+    }
+}
+
+// Catálogo em cache no MySQL (tudo52 — cache do catálogo):
+// o cache em arquivo (api.php, cache/*.json) some a cada rebuild do
+// container e o Next perde o cache em memória a cada restart — depois de
+// cada deploy a primeira navegação esperava o painel gerar 41 mil filmes
+// ao vivo (30-60s). Estas tabelas sobrevivem ao deploy (o banco é um
+// serviço separado com volume) e são a fonte do `catalog_snapshot`:
+//   catalog_items — um registro por título do painel (filme/série), com
+//     o meta mínimo para alimentar os cards sem chamada ao vivo (nome,
+//     ano, nota, pôster/backdrop, id do painel, tipo, categoria).
+//   catalog_meta  — chave/valor do sync (synced_at, contagens, categorias
+//     em JSON na ordem do painel).
+// Criadas AUTOMATICAMENTE (mesmo padrão do ensure_sessions_schema): não
+// há migração manual — na primeira requisição após o deploy as tabelas
+// já existem (vazias); o `catalog_snapshot` cai para o painel ao vivo
+// até o primeiro sync (refresh em 2º plano ou cron-sync-catalog.php).
+// Adulto NÃO é filtrado aqui: o sync guarda tudo e o filtro por sessão
+// (filter_adult_items) acontece na hora de servir, como no cache em
+// arquivo. NADA de TV ao vivo: só kind 'movie' | 'series'.
+function ensure_catalog_schema($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS catalog_items (kind VARCHAR(10) NOT NULL, panel_id INT NOT NULL, name VARCHAR(500) NOT NULL, clean_name VARCHAR(500) NOT NULL DEFAULT '', year SMALLINT NULL, rating DECIMAL(3,1) NULL, poster TEXT NULL, backdrop TEXT NULL, plot TEXT NULL, category_id VARCHAR(20) NULL, category_name VARCHAR(150) NULL, ext VARCHAR(10) NULL, sort_order INT NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (kind, panel_id), INDEX idx_catalog_cat (category_id), INDEX idx_catalog_updated (updated_at)) ENGINE=InnoDB");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS catalog_meta (meta_key VARCHAR(50) NOT NULL PRIMARY KEY, meta_value TEXT NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB");
+    } catch (Throwable $e) {
+        error_log('ensure_catalog_schema: ' . $e->getMessage());
     }
 }
 
@@ -501,6 +532,20 @@ function clear_catalog_cache() {
     if (!is_dir($dir)) return;
     foreach (glob($dir . '/*.json') as $f) {
         @unlink($f);
+    }
+    // tudo52: trocar de servidor invalida TAMBÉM o snapshot no MySQL —
+    // sem isso o catálogo do painel ANTIGO continuaria sendo servido do
+    // banco (o snapshot só é reconstruído pelo sync/refresh). A próxima
+    // leitura cai para o painel ao vivo e o refresh em 2º plano regrava.
+    try {
+        global $pdo;
+        if (isset($pdo)) {
+            ensure_catalog_schema($pdo);
+            $pdo->exec("DELETE FROM catalog_items");
+            $pdo->exec("DELETE FROM catalog_meta");
+        }
+    } catch (Throwable $e) {
+        error_log('clear_catalog_cache (db): ' . $e->getMessage());
     }
 }
 ?>

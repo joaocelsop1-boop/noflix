@@ -604,6 +604,10 @@ export function Player({
   const tried = useRef<Set<PlayerId>>(new Set());
   const fallbackUsed = useRef(false);
   const dismissed = useRef(false);
+  /* tudo52: o Escape do Player precisa fechar o menu aberto do
+     NativePlayer antes de fechar o player — o filho expõe closeMenu()
+     aqui (ver menuRef no NativePlayer). */
+  const nativeMenuRef = useRef<{ closeMenu: () => boolean } | null>(null);
 
   const clearPauseTimer = () => {
     if (pauseTimer.current) window.clearTimeout(pauseTimer.current);
@@ -1183,8 +1187,22 @@ export function Player({
       const el = event.target as HTMLElement | null;
       if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
       if (event.key === "Escape") {
+        /* tudo52 (NodeX + tudo33): o Escape fecha o player DE VERDADE, em
+           ordem — tela cheia → menu do player nativo → sheet de episódios
+           → menu de opções → visão de detalhe (picked=false, mesma página:
+           o player desmonta e pausa) → histórico. Antes caía direto no
+           router.back(): com o player em tela cheia o Escape saía da tela
+           cheia E voltava no histórico ao mesmo tempo, e às vezes o
+           usuário "voltava" com o player aberto atrás. O Escape NÃO vive
+           mais no NativePlayer — um só dono, sem dois handlers juntos. */
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => undefined);
+          return;
+        }
+        if (nativeMenuRef.current?.closeMenu()) return;
         if (episodesOpen) setEpisodesOpen(false);
         else if (menu) setMenu(false);
+        else if (picked) setPicked(false);
         else router.back();
         return;
       }
@@ -1192,7 +1210,16 @@ export function Player({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [menu, episodesOpen, router, nextEp, goTo]);
+  }, [menu, episodesOpen, picked, router, nextEp, goTo]);
+
+  /* tudo52 (NodeX: "Voltar"): o botão de voltar do topo e o Escape usam a
+     mesma saída — do player, volta ao detalhe; do detalhe, volta no
+     histórico. O botão de voltar da visão de detalhe continua sendo
+     router.back() direto (lá já se está no detalhe). */
+  const exitPlayer = useCallback(() => {
+    if (picked) setPicked(false);
+    else router.back();
+  }, [picked, router]);
 
   /* --------------------------------------------------------------- actions */
 
@@ -1739,6 +1766,7 @@ export function Player({
           title={`${title.name}${title.kind === "series" ? ` · S${season} E${episode}` : ""}`}
           startAt={startAt}
           report={reportInfo}
+          menuRef={nativeMenuRef}
           onTick={({ current, total }) => {
             if (!total) return;
             /* tudo26: o vídeo que está tocando tem duração muito diferente
@@ -1917,8 +1945,9 @@ export function Player({
             >
               <button
                 type="button"
-                onClick={() => router.back()}
+                onClick={exitPlayer}
                 aria-label="Voltar"
+                title="Voltar (Esc)"
                 className="pointer-events-auto grid h-10 w-10 place-items-center rounded-full bg-black/60 text-white/90 backdrop-blur-md transition hover:bg-black/80 hover:text-white"
               >
                 <ArrowLeftIcon width={20} height={20} />

@@ -58,8 +58,9 @@ type Level = { index: number; label: string };
  * CinePlus's own player.
  *
  * hls.js owns the transport, we own every pixel: Netflix-shaped controls,
- * resume, quality, captions, PiP, fullscreen and keyboard shortcuts. No
- * third-party iframe, no someone else's menu, no ads on top of the picture.
+ * resume, automatic (adaptive) quality, captions, PiP, fullscreen and
+ * keyboard shortcuts. No third-party iframe, no someone else's menu, no ads
+ * on top of the picture. tudo52: no manual quality selector — ABR only.
  */
 export function NativePlayer({
   sources,
@@ -81,6 +82,10 @@ export function NativePlayer({
    * só aparece na tela de erro de reprodução, e só quando o dono
    * configurou o Telegram no admin (enabled=true). */
   report,
+  /** tudo52: o Player (pai) fecha o menu aberto do player com o Escape —
+   * o pai chama menuRef.current.closeMenu() antes de fechar o player, e
+   * o Escape NÃO pode cair no router.back() com o menu aberto. */
+  menuRef,
 }: {
   sources: NativeSource[];
   title: string;
@@ -99,6 +104,7 @@ export function NativePlayer({
   /** tudo51 (K1): re-resolver o stream no servidor antes de tentar de novo */
   onRetry?: () => void;
   report?: (ReportBrokenInfo & { enabled: boolean }) | null;
+  menuRef?: { current: { closeMenu: () => boolean } | null };
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<import("hls.js").default | null>(null);
@@ -210,12 +216,12 @@ export function NativePlayer({
     if (video) video.volume = 1;
   }, [volume]);
   const [chrome, setChrome] = useState(true);
-  const [menu, setMenu] = useState<null | "quality" | "captions" | "source" | "speed" | "audio">(null);
-  const [levels, setLevels] = useState<Level[]>([]);
-  /** -1 = Auto (ABR). Only ever set by the user opening the Quality menu. */
-  const [level, setLevel] = useState(-1);
-  /** the rendition actually on screen right now, for the menu label */
-  const [activeLevel, setActiveLevel] = useState(-1);
+  const [menu, setMenu] = useState<null | "captions" | "source" | "speed" | "audio">(null);
+  /* tudo52: SEM seletor manual de qualidade — o hls.js fica sempre no ABR
+     automático (startLevel -1, sem nunca fixar currentLevel). O menu de
+     qualidade foi removido: o NodeX não tem um, e fixar nível manual era o
+     que deixava títulos presos em 640x266. Não há mais estado `level` /
+     `levels` / `activeLevel` — o transporte decide sozinho. */
   const [captionTracks, setCaptionTracks] = useState<Level[]>([]);
   const [caption, setCaption] = useState(-1);
   const [audioTracks, setAudioTracks] = useState<Level[]>([]);
@@ -296,8 +302,6 @@ export function NativePlayer({
 
     setWaiting(true);
     setFailed(false);
-    setLevels([]);
-    setActiveLevel(-1);
     setCaptionTracks([]);
     recovery.current = { network: 0, media: 0, escalated: false };
 
@@ -545,32 +549,14 @@ export function NativePlayer({
           if (!cancelled) escalate();
         }, 10_000);
       });
-      hls.on(Hls.Events.MANIFEST_PARSED, (
-        _event: unknown,
-        data: { levels: Array<{ height?: number; width?: number; bitrate?: number }> },
-      ) => {
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
         window.clearTimeout(stalls.manifest);
-        /* a 1920x800 transfer is full HD in scope, so name it by its pixels
-           instead of pretending it is "800p" */
-        const label = (entry: { height?: number; width?: number; bitrate?: number }) => {
-          const height = entry.height ?? 0;
-          const width = entry.width ?? 0;
-          if (height && width && height / width < 0.5) return `${width}×${height}`;
-          if (height) return `${height}p`;
-          return `${Math.round((entry.bitrate ?? 0) / 1000)}k`;
-        };
-        setLevels(
-          data.levels.map((entry, index) => ({
-            index,
-            label: label(entry),
-          })),
-        );
+        /* tudo52: o manifesto continua sendo lido (é ele que dispara o
+           play), mas as renditions NÃO viram menu — qualidade é sempre
+           automática (ABR). O hls.js já nasce em startLevel -1. */
         nudgeResume();
         startPlayback();
       });
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event: unknown, data: { level: number }) =>
-        setActiveLevel(data.level),
-      );
       hls.on(
         Hls.Events.AUDIO_TRACKS_UPDATED,
         (_event: unknown, data: { audioTracks: Array<{ name?: string; lang?: string }> }) => {
@@ -845,15 +831,7 @@ export function NativePlayer({
     return () => window.clearInterval(id);
   }, [recoverStall, switchStallToNext]);
 
-  /* user picks a quality / caption track → apply it to the engine */
-  useEffect(() => {
-    if (!hlsRef.current) return;
-    /* -1 = Auto: give control back to ABR instead of pinning the rendition we
-       happened to start on (which is what froze every title at 640x266) */
-    hlsRef.current.currentLevel = level;
-    if (level === -1) hlsRef.current.nextLevel = -1;
-  }, [level]);
-
+  /* user picks a caption track → apply it to the engine */
   useEffect(() => {
     if (!hlsRef.current) return;
     hlsRef.current.subtitleTrack = caption;
@@ -945,6 +923,42 @@ export function NativePlayer({
     }
   }, []);
 
+  /* tudo52: espelho do menu aberto — o pai (Player) fecha o menu com o
+     Escape antes de fechar o player, e precisa saber se há menu aberto
+     sem depender da ordem de registro dos listeners de teclado. */
+  const menuOpenRef = useRef(menu);
+  useEffect(() => {
+    menuOpenRef.current = menu;
+  }, [menu]);
+  useEffect(() => {
+    if (!menuRef) return;
+    menuRef.current = {
+      closeMenu: () => {
+        if (menuOpenRef.current === null) return false;
+        setMenu(null);
+        return true;
+      },
+    };
+    return () => {
+      menuRef.current = null;
+    };
+  }, [menuRef]);
+
+  /** tudo52 (NodeX: L ou C): liga/desliga a legenda — alterna entre a
+   * primeira faixa disponível e Off. Sem faixa, não faz nada. */
+  const toggleCaptions = useCallback(() => {
+    if (captionTracks.length === 0) return;
+    const next = caption === -1 ? captionTracks[0].index : -1;
+    if (next === -1 && videoRef.current) {
+      /* caminho HLS nativo (Safari): desliga as textTracks do elemento,
+         igual ao que a opção "Off" do menu já fazia. */
+      const tracks = videoRef.current.textTracks;
+      for (let i = 0; i < tracks.length; i++) tracks[i].mode = "disabled";
+    }
+    setCaption(next);
+    poke();
+  }, [caption, captionTracks, poke]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       /* tudo34: com a tela de erro de reprodução aberta (failed), nenhum
@@ -979,9 +993,12 @@ export function NativePlayer({
           seekBy(-10);
           poke();
           break;
+        /* tudo52: L e C são LEGENDA (NodeX) — antes o L avançava 10s
+           (atalho do YouTube) e não havia como ligar a legenda pelo
+           teclado. O avanço continua em → (e no botão +10s). */
         case "l":
-          seekBy(10);
-          poke();
+        case "c":
+          toggleCaptions();
           break;
         case "arrowup":
           event.preventDefault();
@@ -993,16 +1010,18 @@ export function NativePlayer({
           setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100));
           poke();
           break;
-        case "escape":
-          if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-          break;
+        /* tudo52: o Escape NÃO vive mais aqui — o Player (pai) é o dono
+           do Escape: tela cheia → menu do player → episódios → menu de
+           opções → detalhe → histórico. Antes os dois handlers (este e o
+           do pai) disparavam juntos e o Escape saía da tela cheia E
+           voltava no histórico ao mesmo tempo. */
         default:
           break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [failed, poke, seekBy, toggle, toggleFullscreen, toggleMute]);
+  }, [failed, poke, seekBy, toggle, toggleFullscreen, toggleMute, toggleCaptions]);
 
   /** start the whole chain again — sources change, tokens expire, CDNs blink.
    * tudo51 (K1): com onRetry (títulos do painel), re-resolve o stream no
@@ -1284,18 +1303,18 @@ export function NativePlayer({
           </div>
 
           <div className="mt-1.5 flex items-center gap-1.5 md:gap-2.5">
-            <button type="button" onClick={() => seekBy(-10)} aria-label="Back 10 seconds" className="p-1.5 text-white/85 hover:text-white">
+            <button type="button" onClick={() => seekBy(-10)} aria-label="Voltar 10 segundos" title="Voltar 10 segundos (←)" className="p-1.5 text-white/85 hover:text-white">
               <RewindIcon width={17} height={17} />
             </button>
-            <button type="button" onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} className="p-1.5 text-white hover:text-white/80">
+            <button type="button" onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} title={playing ? "Pausar (Espaço)" : "Assistir (Espaço)"} className="p-1.5 text-white hover:text-white/80">
               {playing ? <PauseIcon width={19} height={19} /> : <PlayIcon width={19} height={19} />}
             </button>
-            <button type="button" onClick={() => seekBy(10)} aria-label="Avançar 10 segundos" className="p-1.5 text-white/85 hover:text-white">
+            <button type="button" onClick={() => seekBy(10)} aria-label="Avançar 10 segundos" title="Avançar 10 segundos (→)" className="p-1.5 text-white/85 hover:text-white">
               <ForwardIcon width={17} height={17} />
             </button>
 
             <div className="ml-1 flex items-center gap-1.5">
-              <button type="button" onClick={toggleMute} aria-label={muted ? "Ativar som" : "Silenciar"} className="p-1.5 text-white/85 hover:text-white">
+              <button type="button" onClick={toggleMute} aria-label={muted ? "Ativar som" : "Silenciar"} title={muted ? "Ativar som (M)" : "Silenciar (M)"} className="p-1.5 text-white/85 hover:text-white">
                 {muted || volume === 0 ? <MuteIcon width={17} height={17} /> : <VolumeIcon width={17} height={17} />}
               </button>
               <input
@@ -1351,12 +1370,15 @@ export function NativePlayer({
                 />
               )}
 
-              {/* captions */}
+              {/* captions — tudo52: o botão mostra quando a legenda está
+                  ligada (destaque); L/C liga/desliga pelo teclado, o menu
+                  escolhe a faixa quando há mais de uma. */}
               {captionTracks.length > 0 && (
                 <MenuButton
                   icon={<SubtitlesIcon width={17} height={17} />}
                   label="Legendas"
                   active={menu === "captions"}
+                  highlight={caption !== -1}
                   onClick={() => setMenu(menu === "captions" ? null : "captions")}
                   chrome={chrome}
                   panel={
@@ -1388,51 +1410,9 @@ export function NativePlayer({
                 />
               )}
 
-              {/* quality */}
-              {levels.length > 1 && (
-                <MenuButton
-                  label="Qualidade"
-                  active={menu === "quality"}
-                  onClick={() => setMenu(menu === "quality" ? null : "quality")}
-                  text={
-                    level >= 0
-                      ? levels.find((entry) => entry.index === level)?.label ?? "Automático"
-                      : activeLevel >= 0
-                        ? `Auto · ${levels.find((entry) => entry.index === activeLevel)?.label ?? ""}`.trim()
-                        : "Automático"
-                  }
-                  chrome={chrome}
-                  panel={
-                    <Panel>
-                      <Option
-                        active={level === -1}
-                        onClick={() => {
-                          if (hlsRef.current) hlsRef.current.currentLevel = -1;
-                          setLevel(-1);
-                          setMenu(null);
-                        }}
-                      >
-                        Auto
-                        {activeLevel >= 0
-                          ? ` · ${levels.find((entry) => entry.index === activeLevel)?.label ?? ""}`
-                          : ""}
-                      </Option>
-                      {[...levels].reverse().map((entry) => (
-                        <Option
-                          key={entry.index}
-                          active={level === entry.index}
-                          onClick={() => {
-                            setLevel(entry.index);
-                            setMenu(null);
-                          }}
-                        >
-                          {entry.label}
-                        </Option>
-                      ))}
-                    </Panel>
-                  }
-                />
-              )}
+              {/* tudo52: SEM menu de qualidade — a qualidade é sempre
+                  automática/adaptativa (ABR do hls.js, startLevel -1).
+                  Não há seletor manual, igual ao NodeX. */}
 
               {/* audio track */}
               {audioTracks.length > 1 && (
@@ -1486,10 +1466,10 @@ export function NativePlayer({
                 }
               />
 
-              <button type="button" onClick={() => void togglePip()} aria-label="Imagem em imagem" className="hidden p-1.5 text-white/85 hover:text-white sm:block">
+              <button type="button" onClick={() => void togglePip()} aria-label="Imagem em imagem" title="Imagem em imagem" className="hidden p-1.5 text-white/85 hover:text-white sm:block">
                 <PiPIcon />
               </button>
-              <button type="button" onClick={toggleFullscreen} aria-label="Tela cheia" className="p-1.5 text-white/85 hover:text-white">
+              <button type="button" onClick={toggleFullscreen} aria-label="Tela cheia" title="Tela cheia (F)" className="p-1.5 text-white/85 hover:text-white">
                 <FullscreenIcon width={17} height={17} />
               </button>
             </div>
@@ -1543,6 +1523,7 @@ function MenuButton({
   text,
   icon,
   active,
+  highlight,
   onClick,
   panel,
 }: {
@@ -1550,6 +1531,9 @@ function MenuButton({
   text?: string;
   icon?: React.ReactNode;
   active: boolean;
+  /** tudo52: estado ligado (ex.: legenda ativa) — destaque visual sem
+      abrir o menu. */
+  highlight?: boolean;
   onClick: () => void;
   panel: React.ReactNode;
   chrome?: boolean;
@@ -1560,9 +1544,10 @@ function MenuButton({
         type="button"
         onClick={onClick}
         aria-label={label}
+        aria-pressed={highlight ?? undefined}
         className={cn(
           "flex items-center gap-1 rounded px-1.5 py-1 text-[11.5px] font-medium transition",
-          active ? "bg-white/20 text-white" : "text-white/80 hover:text-white",
+          active || highlight ? "bg-white/20 text-white" : "text-white/80 hover:text-white",
         )}
       >
         {icon ?? text ?? label}

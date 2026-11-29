@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   cachedPanelCatalogue,
+  enrichCatalogueEntries,
   matchesSearch,
   normText,
 } from "@/app/api/catalogue/route";
@@ -42,9 +43,13 @@ export async function GET(request: Request) {
 
   const [movies, series] = await Promise.all([take("movie"), take("series")]);
 
+  // tudo52 (K3): os resultados já nascem com nota/ano do cache TMDB em
+  // disco (sem chamada ao vivo por card).
+  const local = await enrichCatalogueEntries([...movies, ...series]);
+
   return NextResponse.json({
     query: q,
-    local: [...movies, ...series],
+    local,
     external: [],
     providers: [],
   });

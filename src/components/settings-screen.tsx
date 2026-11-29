@@ -302,12 +302,17 @@ function ProfilesPanel() {
    Configurações não mostravam nada. Reutiliza usePanelMe() + validade
    formatada + link para /planos. */
 function PlanPanel() {
-  const { me } = usePanelMe();
+  const { me, loading } = usePanelMe();
   const user = me?.loggedIn ? me.user : null;
   const screens = me?.plan?.screens ?? 1;
   return (
     <Panel title="Seu plano" hint="Plano ativo no painel CinePlus.">
-      {user ? (
+      {/* tudo52 (menor b): enquanto o `me` carrega, `user` é null e a tela
+          mostrava "Entre com sua conta..." mesmo já logado — era só o
+          estado transitório. Agora mostra "Carregando..." até responder. */}
+      {loading ? (
+        <p className="text-[13px] text-white/55">Carregando seu plano…</p>
+      ) : user ? (
         <div className="space-y-1 text-[13px] leading-relaxed text-white/70">
           <p>
             {user.plan_name ? (

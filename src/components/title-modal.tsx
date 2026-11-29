@@ -385,7 +385,9 @@ function PanelModalBody({
   const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind });
   const displayName = cleanTitle(entry.name).title;
   const year = entry.year ?? meta?.year;
-  const rating = meta?.rating;
+  /* tudo52 (K3): TMDB quando há, catálogo (pré-resolvido ou painel)
+     quando não há — ver PanelPosterCard. */
+  const rating = meta?.rating ?? entry.rating;
   const overview = meta?.overview ?? entry.overview;
   const genres = meta && meta.genres.length > 0 ? meta.genres : [];
   const bg = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);

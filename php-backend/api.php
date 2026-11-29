@@ -272,6 +272,196 @@ function catalog_list($settings, $action, $extra, $cacheKey) {
     return $data;
 }
 
+// ---------- tudo52: catálogo em cache no MySQL ----------
+// O cache em arquivo some no rebuild e o painel leva 30-60s para gerar
+// 41 mil filmes — o snapshot no MySQL (tabelas criadas por
+// ensure_catalog_schema em config.php) sobrevive ao deploy e serve a
+// navegação sem chamar o painel. O STREAM continua ao vivo (só o
+// catálogo é cacheado); get_vod_info/get_series_info e /api/stream não
+// passam por aqui.
+
+function catalog_meta_get($pdo, $key) {
+    try {
+        $stmt = $pdo->prepare("SELECT meta_value FROM catalog_meta WHERE meta_key = ? LIMIT 1");
+        $stmt->execute([(string)$key]);
+        $v = $stmt->fetchColumn();
+        return $v === false ? null : $v;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function catalog_meta_set($pdo, $key, $value) {
+    try {
+        $pdo->prepare("INSERT INTO catalog_meta (meta_key, meta_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value)")->execute([(string)$key, $value === null ? null : (string)$value]);
+    } catch (Throwable $e) {
+        error_log('catalog_meta_set: ' . $e->getMessage());
+    }
+}
+
+/** Primeiro ano de 4 dígitos num campo do painel (year, releaseDate...). */
+function catalog_parse_year($value) {
+    if ($value === null || $value === '') return null;
+    if (is_numeric($value)) {
+        $y = (int)$value;
+        return ($y >= 1900 && $y <= 2100) ? $y : null;
+    }
+    if (preg_match('/(\d{4})/', (string)$value, $m)) {
+        $y = (int)$m[1];
+        return ($y >= 1900 && $y <= 2100) ? $y : null;
+    }
+    return null;
+}
+
+/** Normaliza um item cru do painel para a linha do catalog_items.
+ * Devolve null quando não dá para identificar o título (sem id/nome).
+ * A nota segue a mesma regra do Next (rating_5based x2, senão rating);
+ * NULL = o painel não informou (diferente de 0 — o front distingue
+ * "sem nota" de "nota zero"). O ano do fim do nome ("Filme (2024)") NÃO
+ * é extraído aqui: o Next já o tira com cleanTitle ao mapear. */
+function catalog_normalize_item($raw, $kind, $catMap, $sortOrder) {
+    if (!is_array($raw)) return null;
+    $id = isset($raw['stream_id']) ? (int)$raw['stream_id'] : (isset($raw['series_id']) ? (int)$raw['series_id'] : 0);
+    $name = trim((string)($raw['name'] ?? ''));
+    if ($id <= 0 || $name === '') return null;
+    $rating = null;
+    $five = isset($raw['rating_5based']) ? (float)$raw['rating_5based'] : 0;
+    if ($five > 0) {
+        $rating = round(min(10, max(0, $five * 2)), 1);
+    } elseif (isset($raw['rating']) && (float)$raw['rating'] > 0) {
+        $rating = round(min(10, max(0, (float)$raw['rating'])), 1);
+    }
+    $year = catalog_parse_year($raw['year'] ?? null);
+    if ($year === null) $year = catalog_parse_year($raw['releaseDate'] ?? $raw['first_air_date'] ?? null);
+    $catId = isset($raw['category_id']) ? (string)$raw['category_id'] : null;
+    $clean = mb_strtolower($name, 'UTF-8');
+    $trans = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $clean);
+    if (is_string($trans) && $trans !== '') $clean = $trans;
+    return [
+        'kind' => $kind,
+        'panel_id' => $id,
+        'name' => mb_substr($name, 0, 500),
+        'clean_name' => mb_substr($clean, 0, 500),
+        'year' => $year,
+        'rating' => $rating,
+        'poster' => isset($raw['cover']) && $raw['cover'] !== '' ? (string)$raw['cover'] : (isset($raw['stream_icon']) && $raw['stream_icon'] !== '' ? (string)$raw['stream_icon'] : null),
+        'backdrop' => isset($raw['backdrop_path']) && $raw['backdrop_path'] !== '' ? (string)$raw['backdrop_path'] : (isset($raw['backdrop']) && $raw['backdrop'] !== '' ? (string)$raw['backdrop'] : null),
+        'plot' => isset($raw['plot']) && $raw['plot'] !== '' ? (string)$raw['plot'] : null,
+        'category_id' => $catId,
+        'category_name' => ($catId !== null && isset($catMap[$catId])) ? (string)$catMap[$catId] : null,
+        'ext' => isset($raw['container_extension']) ? mb_substr((string)$raw['container_extension'], 0, 10) : null,
+        'sort_order' => (int)$sortOrder,
+    ];
+}
+
+/** Grava (INSERT ... ON DUPLICATE KEY UPDATE) uma aba inteira no
+ * catalog_items, em lotes de 200. updated_at=NOW() em toda linha tocada
+ * — é o que permite ao sync apagar só o que sumiu do painel. Devolve o
+ * nº de linhas tocadas (0 = lista vazia ou erro — o chamador NÃO apaga
+ * nada nesse caso). */
+function catalog_upsert_items($pdo, $kind, $items, $catMap) {
+    ensure_catalog_schema($pdo);
+    $rows = [];
+    $order = 0;
+    foreach ((array)$items as $raw) {
+        $norm = catalog_normalize_item($raw, $kind, $catMap, $order++);
+        if ($norm !== null) $rows[] = $norm;
+    }
+    if (empty($rows)) return 0;
+    $cols = ['kind', 'panel_id', 'name', 'clean_name', 'year', 'rating', 'poster', 'backdrop', 'plot', 'category_id', 'category_name', 'ext', 'sort_order'];
+    $touched = 0;
+    try {
+        foreach (array_chunk($rows, 200) as $chunk) {
+            $placeholders = [];
+            $params = [];
+            foreach ($chunk as $r) {
+                $placeholders[] = '(' . implode(',', array_fill(0, count($cols), '?')) . ')';
+                foreach ($cols as $c) $params[] = $r[$c];
+            }
+            $updates = [];
+            foreach ($cols as $c) {
+                if ($c === 'kind' || $c === 'panel_id') continue;
+                // category_name vem de OUTRA busca (categorias) que pode
+                // falhar sozinha: sem COALESCE, uma falha transitória
+                // dela apagaria o nome gravado de todos os itens.
+                if ($c === 'category_name') {
+                    $updates[] = 'category_name = COALESCE(VALUES(category_name), category_name)';
+                    continue;
+                }
+                $updates[] = $c . ' = VALUES(' . $c . ')';
+            }
+            $updates[] = 'updated_at = NOW()';
+            // updated_at é NOW() direto no SQL (um por linha), não
+            // parâmetro — os '?' são só as 13 colunas normalizadas.
+            $placeholders = array_map(
+                function ($p) { return str_replace(')', ', NOW())', $p); },
+                $placeholders,
+            );
+            $sql = 'INSERT INTO catalog_items (' . implode(',', $cols) . ', updated_at) VALUES ' . implode(',', $placeholders) . ' ON DUPLICATE KEY UPDATE ' . implode(',', $updates);
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
+            $touched += $stmt->rowCount();
+        }
+    } catch (Throwable $e) {
+        error_log('catalog_upsert_items: ' . $e->getMessage());
+    }
+    return $touched;
+}
+
+/** Lê o snapshot de uma aba do MySQL, no MESMO formato cru do painel
+ * (stream_id/series_id, name, cover/stream_icon, rating, year,
+ * category_id, plot...) — o mapper do Next não precisa saber de onde
+ * veio. Ordem do painel preservada (sort_order). Devolve
+ * ['items' => [...], 'total' => N] ou null quando a aba está vazia. */
+function catalog_snapshot_items($pdo, $kind) {
+    ensure_catalog_schema($pdo);
+    try {
+        $stmt = $pdo->prepare("SELECT panel_id, name, year, rating, poster, backdrop, plot, category_id, category_name, ext FROM catalog_items WHERE kind = ? ORDER BY sort_order ASC, panel_id ASC");
+        $stmt->execute([$kind]);
+        $rows = $stmt->fetchAll();
+        if (empty($rows)) return null;
+        $items = [];
+        foreach ($rows as $r) {
+            $id = (int)$r['panel_id'];
+            $items[] = [
+                'stream_id' => $id,
+                'series_id' => $id,
+                'name' => $r['name'],
+                'cover' => $r['poster'],
+                'stream_icon' => $r['poster'],
+                'backdrop_path' => $r['backdrop'],
+                'backdrop' => $r['backdrop'],
+                'rating' => $r['rating'] !== null ? (float)$r['rating'] : null,
+                'year' => $r['year'] !== null ? (int)$r['year'] : null,
+                'category_id' => $r['category_id'],
+                'category_name' => $r['category_name'],
+                'plot' => $r['plot'],
+                'container_extension' => $r['ext'],
+            ];
+        }
+        return ['items' => $items, 'total' => count($items)];
+    } catch (Throwable $e) {
+        error_log('catalog_snapshot_items: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/** Categorias de uma aba guardadas no sync (JSON, na ordem do painel).
+ * Devolve [{category_id, category_name}] ou null quando não há. */
+function catalog_snapshot_categories($pdo, $kind) {
+    $raw = catalog_meta_get($pdo, $kind === 'movie' ? 'cat_movie' : 'cat_series');
+    if ($raw === null || $raw === '') return null;
+    $list = json_decode($raw, true);
+    if (!is_array($list) || empty($list)) return null;
+    $out = [];
+    foreach ($list as $c) {
+        if (isset($c['category_id']) && isset($c['category_name'])) {
+            $out[] = ['category_id' => (string)$c['category_id'], 'category_name' => (string)$c['category_name']];
+        }
+    }
+    return empty($out) ? null : $out;
+}
+
 // ---------- Mercado Pago: criar pagamento Pix ----------
 function mp_create_pix($token, $amount, $email, $description, $externalRef) {
     $ch = curl_init();
@@ -849,12 +1039,69 @@ switch ($action) {
         echo json_encode(filter_adult_items(catalog_list($settings, 'get_series', $extra, $key), 'series', $settings));
         break;
 
+    case 'catalog_snapshot':
+        // tudo52: catálogo servido do SNAPSHOT no MySQL (sem chamar o
+        // painel). kind=movie|series. Devolve {ok, source, items,
+        // categories, synced_at, total} no mesmo formato cru do painel —
+        // o mapper do Next não distingue do ao vivo. O filtro de adulto
+        // é por sessão, igual ao cache em arquivo. Sem snapshot (banco
+        // vazio, antes do 1º sync), cai para o caminho antigo
+        // (cache em arquivo / painel ao vivo) — nunca devolve vazio por
+        // causa do cache. O STREAM não passa por aqui: play continua
+        // resolvendo a URL ao vivo.
+        api_require_login();
+        $snapKind = ($_GET['kind'] ?? 'movie') === 'series' ? 'series' : 'movie';
+        // filter_adult_items espera 'vod' | 'series' (o mapa de categorias
+        // é por ação do painel); 'movie' cairia no mapa de séries.
+        $snapFilterKind = $snapKind === 'movie' ? 'vod' : 'series';
+        $snap = catalog_snapshot_items($pdo, $snapKind);
+        if ($snap !== null) {
+            $snapCats = catalog_snapshot_categories($pdo, $snapKind);
+            if ($snapCats === null) {
+                // Sem categorias guardadas no sync: deriva dos itens.
+                $seenCat = [];
+                $snapCats = [];
+                foreach ($snap['items'] as $it) {
+                    $cid = isset($it['category_id']) ? (string)$it['category_id'] : '';
+                    if ($cid === '' || isset($seenCat[$cid])) continue;
+                    $seenCat[$cid] = true;
+                    $snapCats[] = ['category_id' => $cid, 'category_name' => (string)($it['category_name'] ?? $cid)];
+                }
+            }
+            echo json_encode([
+                'ok' => true,
+                'source' => 'db',
+                'items' => filter_adult_items($snap['items'], $snapFilterKind, $settings),
+                'categories' => filter_adult_categories($snapCats),
+                'synced_at' => catalog_meta_get($pdo, 'synced_at'),
+                'total' => $snap['total'],
+            ]);
+            break;
+        }
+        $snapAction = $snapKind === 'movie' ? 'get_vod_streams' : 'get_series';
+        $snapCatAction = $snapKind === 'movie' ? 'get_vod_categories' : 'get_series_categories';
+        $snapKey = $snapKind === 'movie' ? 'vod' : 'series';
+        $snapCatKey = $snapKind === 'movie' ? 'cat_vod' : 'cat_series';
+        echo json_encode([
+            'ok' => true,
+            'source' => 'live',
+            'items' => filter_adult_items(catalog_list($settings, $snapAction, '', $snapKey), $snapFilterKind, $settings),
+            'categories' => filter_adult_categories(catalog_list($settings, $snapCatAction, '', $snapCatKey)),
+            'synced_at' => null,
+            'total' => null,
+        ]);
+        break;
+
     case 'refresh_catalog':
         // Atualização do cache em 2º plano (stale-while-revalidate): chamado
         // pelo catalog_list quando o cache está velho. Quem chamou já
         // respondeu com o cache velho — este pedido só regrava os arquivos.
         // Roda até o fim mesmo se quem disparou desligar (ignore_user_abort);
         // cada lista leva até 60s no painel, 6 listas no pior caso.
+        // tudo52: além do arquivo, regrava o SNAPSHOT no MySQL
+        // (catalog_items + catalog_meta) — é o que aquece o banco sem
+        // depender do cron: na prática o refresh é o sync contínuo. O
+        // cron-sync-catalog.php faz o mesmo + apaga o que sumiu do painel.
         api_require_login();
         ignore_user_abort(true);
         set_time_limit(0);
@@ -866,12 +1113,46 @@ switch ($action) {
             'cat_series' => ['get_series_categories', ''],
             'cat_live' => ['get_live_categories', ''],
         ];
+        $refreshCats = ['movie' => [], 'series' => []];
+        $refreshCounts = ['movie' => 0, 'series' => 0];
         foreach ($refreshMap as $refreshKey => $spec) {
             [$refreshAction, $refreshExtra] = $spec;
             $refreshRes = call_sigma(sigma_url($settings, $refreshAction, $refreshExtra), 60);
             if (!$refreshRes['error'] && !empty($refreshRes['data']) && is_array($refreshRes['data'])) {
                 catalog_cache_put($refreshKey, $refreshRes['data']);
+                if ($refreshKey === 'cat_vod') $refreshCats['movie'] = $refreshRes['data'];
+                elseif ($refreshKey === 'cat_series') $refreshCats['series'] = $refreshRes['data'];
             }
+        }
+        // Categorias primeiro (o upsert precisa do id -> nome); depois as
+        // listas. Ao vivo NÃO vai para o banco (só filme/série).
+        $refreshCatMaps = [];
+        foreach (['movie' => 'cat_movie', 'series' => 'cat_series'] as $refreshKind => $refreshMetaKey) {
+            $map = [];
+            foreach ((array)$refreshCats[$refreshKind] as $c) {
+                if (isset($c['category_id'])) $map[(string)$c['category_id']] = (string)($c['category_name'] ?? '');
+            }
+            $refreshCatMaps[$refreshKind] = $map;
+            if (!empty($refreshCats[$refreshKind])) {
+                catalog_meta_set($pdo, $refreshMetaKey, json_encode(array_values(array_map(
+                    function ($c) { return ['category_id' => (string)($c['category_id'] ?? ''), 'category_name' => (string)($c['category_name'] ?? '')]; },
+                    array_filter((array)$refreshCats[$refreshKind], function ($c) { return isset($c['category_id']); }),
+                ))));
+            }
+        }
+        foreach (['vod' => 'movie', 'series' => 'series'] as $refreshCacheKey => $refreshKind) {
+            $cached = catalog_cache_get($refreshCacheKey);
+            if ($cached && !empty($cached['data'])) {
+                // rowCount do upsert mistura insert/update (1/2/0) — a
+                // contagem do meta é o tamanho da lista do painel.
+                catalog_upsert_items($pdo, $refreshKind, $cached['data'], $refreshCatMaps[$refreshKind]);
+                $refreshCounts[$refreshKind] = count($cached['data']);
+            }
+        }
+        if ($refreshCounts['movie'] > 0 || $refreshCounts['series'] > 0) {
+            catalog_meta_set($pdo, 'synced_at', date('Y-m-d H:i:s'));
+            catalog_meta_set($pdo, 'count_movie', (string)$refreshCounts['movie']);
+            catalog_meta_set($pdo, 'count_series', (string)$refreshCounts['series']);
         }
         @unlink(CATALOG_CACHE_DIR . '/refresh.lock');
         echo json_encode(['ok' => true]);

@@ -8,7 +8,8 @@ import {
   type CatalogueTab,
 } from "@/lib/catalogue";
 import { phpApi, phpMe } from "@/lib/php";
-import { titleKey } from "@/lib/title-clean";
+import { readCachedTmdbMeta } from "@/lib/tmdb";
+import { cleanTitle, titleKey } from "@/lib/title-clean";
 
 export const revalidate = 21_600;
 
@@ -129,6 +130,14 @@ export async function cachedPanelCatalogue(
 const str = (value: unknown): string | undefined =>
   typeof value === "string" && value.length ? value : undefined;
 
+/** Primeiro ano de 4 dígitos num campo do painel ("2021-03-15"...). */
+function yearFrom(value: unknown): number | undefined {
+  const m = String(value ?? "").match(/(\d{4})/);
+  if (!m) return undefined;
+  const y = Number(m[1]);
+  return y >= 1900 && y <= 2100 ? y : undefined;
+}
+
 /** Converte um item cru do painel (player_api.php) em CatalogueEntry. */
 function mapPanelItem(
   raw: Record<string, unknown>,
@@ -147,7 +156,17 @@ function mapPanelItem(
       : rating5 !== undefined && rating5 > 0
         ? Math.round(rating5 * 2 * 10) / 10
         : undefined;
-  const year = num(raw.year);
+  /* tudo52 (K3): o ano da série quase nunca vem em `year` — o Xtream
+     manda `releaseDate` ("2021-03-15") nas séries, e muitos títulos
+     trazem o ano no próprio nome ("Série (2024)"). Sem um dos dois, o
+     card ficava sem ano E o TMDB casava pior (sem ano, o match erra
+     mais) — era boa parte do ★/ano faltando nas séries. Ordem: campo
+     year, releaseDate/first_air_date, ano embutido no nome limpo. */
+  const year =
+    num(raw.year) ??
+    yearFrom(raw.releaseDate) ??
+    yearFrom(raw.first_air_date) ??
+    cleanTitle(name).year;
   const anime = /anime/i.test(categoryName) || /anime/i.test(name);
   const kids = /infantil|kids|crian[cç]a|desenho/i.test(categoryName);
   return {
@@ -170,22 +189,74 @@ function mapPanelItem(
   };
 }
 
+/** Mapeia a lista crua do painel para CatalogueEntry, com o dedup por
+ * título limpo + ano (tudo25). O nome da categoria vem do mapa id->nome;
+ * sem ele, usa o `category_name` que o item já traz (o snapshot do
+ * MySQL grava o nome junto do item). */
+function mapPanelList(
+  list: unknown[],
+  kind: "movie" | "series",
+  catName: Map<string, string>,
+): CatalogueEntry[] {
+  const out: CatalogueEntry[] = [];
+  const seenTitles = new Set<string>();
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const catId = String(rec.category_id ?? "");
+    const entry = mapPanelItem(rec, kind, catName.get(catId) ?? str(rec.category_name) ?? "");
+    if (!entry) continue;
+    const tk = titleKey(entry.name, entry.year);
+    if (seenTitles.has(tk)) continue;
+    seenTitles.add(tk);
+    out.push(entry);
+  }
+  return out;
+}
+
 /**
  * Busca o catálogo do painel (via PHP, com o cookie da sessão do navegador).
  * Devolve as entradas já mapeadas, ou [] quando o painel não responde /
  * o usuário não está logado.
  *
+ * tudo52: o SNAPSHOT no MySQL (api.php?action=catalog_snapshot) é a
+ * fonte primeira — o banco sobrevive ao deploy e serve sem chamar o
+ * painel. Sem snapshot (banco vazio, antes do 1º sync), cai para o
+ * caminho antigo (get_*_streams + get_*_categories, com o cache em
+ * arquivo do PHP) — o catálogo nunca some por causa do cache.
+ *
  * O painel devolve só o category_id por item — o nome da categoria (que
- * alimenta o filtro de gênero) vem de get_*_categories, buscado junto.
+ * alimenta o filtro de gênero) vem de get_*_categories, buscado junto
+ * (no snapshot, vem no mesmo payload).
  */
 async function panelCatalogue(
   tab: Exclude<CatalogueTab, "anime">,
   cookies: string | null,
 ): Promise<CatalogueEntry[]> {
-  const { action, catAction, kind } =
+  const kind = tab === "movie" ? ("movie" as const) : ("series" as const);
+  const snap = await phpApi("catalog_snapshot", {
+    cookies,
+    timeoutMs: 60_000,
+    searchParams: { kind: tab },
+  });
+  if (snap.status === 200 && snap.data && typeof snap.data === "object") {
+    const rec = snap.data as Record<string, unknown>;
+    if (Array.isArray(rec.items) && rec.items.length > 0) {
+      const catName = new Map<string, string>();
+      if (Array.isArray(rec.categories)) {
+        for (const c of rec.categories as Array<Record<string, unknown>>) {
+          const id = String(c.category_id ?? "");
+          const name = typeof c.category_name === "string" ? c.category_name : "";
+          if (id && name) catName.set(id, name);
+        }
+      }
+      return mapPanelList(rec.items, kind, catName);
+    }
+  }
+  const { action, catAction } =
     tab === "movie"
-      ? { action: "get_vod_streams", catAction: "get_vod_categories", kind: "movie" as const }
-      : { action: "get_series", catAction: "get_series_categories", kind: "series" as const };
+      ? { action: "get_vod_streams", catAction: "get_vod_categories" }
+      : { action: "get_series", catAction: "get_series_categories" };
   // Categorias e lista em PARALELO (eram sequenciais: 2 viagens ao painel
   // para cada aba). As duas são independentes — o nome da categoria só é
   // usado depois, no mapeamento.
@@ -205,22 +276,41 @@ async function panelCatalogue(
   if (result.status !== 200) return [];
   const data = result.data;
   const list = Array.isArray(data) ? data : [];
-  const out: CatalogueEntry[] = [];
-  /* tudo25: dedup por título limpo + ano — o painel tem o mesmo título
-     várias vezes com stream_id diferente ("The K2" / "THE K2 (LEG)",
-     "Skye Hoshi" 3x); sem isso as fileiras repetem o mesmo filme. */
-  const seenTitles = new Set<string>();
-  for (const raw of list) {
-    if (!raw || typeof raw !== "object") continue;
-    const rec = raw as Record<string, unknown>;
-    const catId = String(rec.category_id ?? "");
-    const entry = mapPanelItem(rec, kind, catName.get(catId) ?? "");
-    if (!entry) continue;
-    const tk = titleKey(entry.name, entry.year);
-    if (seenTitles.has(tk)) continue;
-    seenTitles.add(tk);
-    out.push(entry);
-  }
+  return mapPanelList(list, kind, catName);
+}
+
+/**
+ * tudo52 (K3): pré-resolve em lote a partir do cache TMDB em disco
+ * (7 dias, .tmdb-cache) — SEM tocar na rede e SEM chamada ao vivo por
+ * card. Só a página servida (≤240) é enriquecida, e só com o que JÁ está
+ * em disco: nota/ano/pôster/backdrop/sinopse do TMDB. Sem meta em disco,
+ * a entrada fica como está e o cliente resolve preguiçoso (useTmdbMeta).
+ * A nota do TMDB sobrescreve a do painel (mesma autoridade do resolve
+ * do cliente — sem ela o card oscilaria 8.0 → 7.6); sem meta em disco, a
+ * nota do painel fica como fallback (K3: ★ em todos os cards).
+ * CLONA as entradas: o cache compartilhado (cachedPanelCatalogue) não
+ * pode ser mutado.
+ */
+export async function enrichCatalogueEntries(
+  entries: CatalogueEntry[],
+): Promise<CatalogueEntry[]> {
+  const out = entries.map((entry) => ({ ...entry }));
+  await Promise.all(
+    out.map(async (entry) => {
+      const meta = await readCachedTmdbMeta({
+        key: entry.key,
+        title: entry.name,
+        year: entry.year,
+        kind: entry.kind,
+      });
+      if (!meta) return;
+      if (typeof meta.rating === "number") entry.rating = meta.rating;
+      if (entry.year === undefined && typeof meta.year === "number") entry.year = meta.year;
+      if (!entry.poster && meta.poster) entry.poster = meta.poster;
+      if (!entry.backdrop && meta.backdrop) entry.backdrop = meta.backdrop;
+      if (!entry.overview && meta.overview) entry.overview = meta.overview;
+    }),
+  );
   return out;
 }
 
@@ -277,7 +367,9 @@ export async function GET(request: Request) {
     if (audience === "mature") filtered = filtered.filter((entry) => entry.audience === "mature");
     if (genre) filtered = filtered.filter((entry) => entry.genres.includes(genre));
     if (kids) filtered = filtered.filter(isKidsEntry);
-    const results = filtered.slice(offset, offset + limit);
+    // tudo52 (K3): a página servida já nasce com nota/ano/capa do TMDB
+    // quando o título está no cache em disco (sem chamada ao vivo).
+    const results = await enrichCatalogueEntries(filtered.slice(offset, offset + limit));
     return NextResponse.json(
       {
         tab,

@@ -536,6 +536,37 @@ async function writeDisk(cacheKey: string, meta: TmdbMeta | null): Promise<void>
   }
 }
 
+/** Chave do cache TMDB (memória + disco) para um título. */
+function tmdbCacheKey(ref: TmdbRef): string {
+  const cleaned = cleanTitle(ref.title);
+  const title = cleaned.title;
+  const year = cleaned.year ?? ref.year;
+  return `v3|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
+}
+
+/**
+ * tudo52 (cache do catálogo / K3): lê o meta TMDB JÁ EM CACHE (memória +
+ * disco, 7 dias) SEM tocar na rede — é a pré-resolução em lote do
+ * /api/catalogue: a página servida já nasce com nota/ano/capa do TMDB
+ * quando outro carregamento resolveu o título antes. undefined = nunca
+ * resolvido (o cliente resolve preguiçoso depois, via useTmdbMeta);
+ * null = resolvido sem match no TMDB. Sem chave TMDB, sempre undefined.
+ */
+export async function readCachedTmdbMeta(
+  ref: TmdbRef,
+): Promise<TmdbMeta | null | undefined> {
+  if (!credential()) return undefined;
+  const cacheKey = tmdbCacheKey(ref);
+  const mem = memCache.get(cacheKey);
+  if (mem && Date.now() - mem.at < CACHE_TTL) return mem.meta;
+  const disk = await readDisk(cacheKey);
+  if (disk !== undefined) {
+    memSet(cacheKey, disk);
+    return disk;
+  }
+  return undefined;
+}
+
 /** Nome do gênero em português -> id TMDB (para as recomendações do
  * detalhe: o catálogo do painel filtra por id de gênero TMDB). */
 export function tmdbGenreId(name: string): number | undefined {
@@ -605,7 +636,7 @@ export async function resolveTmdbMetaWithStatus(
      (rajada da home) ainda estavam no disco com a chave v2 e seguiam
      sendo servidos na prateleira "Séries" (a grade já tinha as
      entradas boas). */
-  const cacheKey = `v3|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
+  const cacheKey = tmdbCacheKey(ref);
 
   const mem = memCache.get(cacheKey);
   if (mem && Date.now() - mem.at < CACHE_TTL) return { meta: mem.meta, failed: false };

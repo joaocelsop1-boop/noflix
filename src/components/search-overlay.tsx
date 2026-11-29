@@ -75,8 +75,9 @@ function panelPlayUrl(entry: CatalogueEntry): string {
  * chamava o TMDB — por isso NENHUM resultado de busca exibia ★, nem
  * filme nem série (ex.: "Silo" aparecia "2023 · Série", sem nota, mesmo
  * com o TMDB resolvendo 8.2). Mesmo useTmdbMeta dos cards (mesma chave =
- * cache compartilhado, fila em lote). Nota SÓ do TMDB; ano do painel
- * quando há, senão do TMDB.
+ * cache compartilhado, fila em lote). Nota do TMDB quando há; sem ela, a
+ * do catálogo (tudo52 K3 — pré-resolvida no servidor ou do painel);
+ * ano do painel quando há, senão do TMDB.
  */
 function SearchOverlayMeta({
   entry,
@@ -98,7 +99,7 @@ function SearchOverlayMeta({
         }
       : null,
   );
-  const rating = meta?.rating;
+  const rating = meta?.rating ?? entry.rating;
   const year = entry.year ?? meta?.year;
   return (
     <span ref={inViewRef}>

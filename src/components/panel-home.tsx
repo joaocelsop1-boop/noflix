@@ -337,10 +337,14 @@ export function PanelPosterCard({
      em vez de ficar vazio (a inicial virava "?"). */
   const displayName = cleanTitle(entry.name).title || entry.name.trim();
   const img = artUrl(meta?.poster ?? entry.poster);
-  /* tudo27 (item 6): nota SÓ do TMDB — o `entry.rating` do painel é o "8
-     falso" do Xtream e oscilava 8.0 -> 7.6 quando o TMDB resolvia. Sem
-     match do TMDB (ainda resolvendo ou sem match), não mostra ★. */
-  const rating = meta?.rating;
+  /* tudo52 (K3): nota do TMDB quando há; sem ela, a do CATÁLOGO
+     (entry.rating — o TMDB pré-resolvido no servidor quando estava em
+     disco, senão a do painel). Antes (tudo27) era SÓ TMDB e o card
+     ficava sem ★ sempre que o TMDB não casava a série — era o K3. A
+     oscilação 8.0 -> 7.6 some nos títulos pré-resolvidos (o servidor
+     já sobrescreveu entry.rating com o TMDB); nos demais, a correção
+     painel -> TMDB continua quando o cliente resolve. */
+  const rating = meta?.rating ?? entry.rating;
   const year = entry.year ?? meta?.year;
   const initial = (displayName.trim()[0] ?? "?").toUpperCase();
   /* capa morta no servidor de imagens: mostra o fallback na hora, sem
@@ -465,8 +469,9 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
       : null,
   );
   const displayName = cleanTitle(entry.name).title || entry.name.trim();
-  /* tudo27 (item 6): nota SÓ do TMDB — nunca o "8 falso" do painel. */
-  const rating = meta?.rating;
+  /* tudo52 (K3): igual ao PanelPosterCard — TMDB quando há, catálogo
+     (pré-resolvido ou painel) quando não há. */
+  const rating = meta?.rating ?? entry.rating;
   const year = entry.year ?? meta?.year;
   return (
     <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,186px)] min-w-0 px-0.5 md:ml-[86px]">
