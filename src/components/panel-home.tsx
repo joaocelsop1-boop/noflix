@@ -671,10 +671,10 @@ export function PanelPosterCard({
       </button>
       {showCaption && (
         <div className="mt-2 min-w-0 px-0.5">
-          <p className="truncate text-[12.5px] font-medium leading-tight text-white/90">
+          <p className="truncate text-[15px] font-bold leading-tight text-white/90">
             {displayName}
           </p>
-          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-white/50">
+          <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
             {rating ? (
               <span className="flex items-center gap-0.5 font-semibold text-white/75">
                 <span className="text-[#ffc107]">★</span>
@@ -690,7 +690,7 @@ export function PanelPosterCard({
             <span>· {entry.kind === "series" ? "Série" : "Filme"}</span>
           </p>
           {progressLabel ? (
-            <p className="mt-0.5 truncate text-[11px] font-medium text-white/60">
+            <p className="mt-0.5 truncate text-[12px] font-medium text-white/60">
               {progressLabel}
             </p>
           ) : null}
@@ -825,11 +825,11 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
   const rating = entry.rating ?? meta?.rating;
   const year = entry.year ?? meta?.year;
   return (
-    <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,186px)] min-w-0 px-0.5 md:ml-[86px]">
-      <p className="truncate text-[12.5px] font-medium leading-tight text-white/90">
+    <div ref={inViewRef} className="ml-16 mt-2 w-[var(--nf-card-w,240px)] min-w-0 px-0.5 md:ml-[86px]">
+      <p className="truncate text-[15px] font-bold leading-tight text-white/90">
         {displayName}
       </p>
-      <p className="mt-0.5 flex items-center gap-1 text-[11px] text-white/50">
+      <p className="mt-0.5 flex items-center gap-1 text-[12px] text-white/50">
         {rating ? (
           <span className="flex items-center gap-0.5 font-semibold text-white/75">
             <span className="text-[#ffc107]">★</span>
@@ -861,7 +861,7 @@ function PanelRow({
   return (
     <section data-tv-row={id} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
           {title}
         </h2>
         {hint && (
@@ -909,7 +909,7 @@ function PanelTop10Row({
   return (
     <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
           {title}
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -945,6 +945,125 @@ function PanelTop10Row({
         ))}
       </ShelfStrip>
     </section>
+  );
+}
+
+/**
+ * tudoMineTV: "Continuar assistindo" em cartões PAISAGEM, igual ao
+ * "Assistidos recentemente" do MineTV — backdrop 16:9 (292px), título
+ * 14px em negrito + subtítulo 11–12px embaixo, barra de progresso na
+ * base da imagem. A arte vem do TMDB (mesmo resolve do PanelPosterCard
+ * — a entrada de retomada não traz capa) e o clique continua indo
+ * DIRETO ao play (retomada, como a Netflix): o modal não sabe o
+ * episódio/minuto de retomada da série. O tap com captura de ponteiro
+ * é o mesmo do PanelPosterCard (o arrasto da fileira engole cliques).
+ */
+function PanelContinueCard({
+  entry,
+  progress,
+  progressLabel,
+  playUrl,
+}: {
+  entry: CatalogueEntry;
+  progress?: number;
+  progressLabel?: string;
+  playUrl: string;
+}) {
+  const router = useRouter();
+  const { progress: watchProgress } = useStore();
+  const { ref: inViewRef, inView } = useInViewOnce<HTMLDivElement>();
+  const meta: TmdbMeta | null | undefined = useTmdbMeta(
+    inView
+      ? { key: entry.key, title: entry.name, year: entry.year, kind: entry.kind }
+      : null,
+  );
+  const displayName = cleanTitle(entry.name).title || entry.name.trim();
+  const img = artUrl(meta?.backdrop ?? meta?.poster ?? entry.backdrop ?? entry.poster);
+  const pct = typeof progress === "number" ? Math.min(1, Math.max(0, progress)) : undefined;
+  const downPos = useRef<{ x: number; y: number } | null>(null);
+  const tapHandled = useRef(false);
+  const tapTimer = useRef<number | null>(null);
+  const go = () => {
+    prefetchPanelStream(entry, watchProgress);
+    router.push(playUrl);
+  };
+  const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "touch") return;
+    downPos.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* sem captura o click nativo continua valendo (fallback abaixo) */
+    }
+  };
+  const onCardPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = downPos.current;
+    downPos.current = null;
+    if (!d || e.pointerType === "touch") return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 10) {
+      tapHandled.current = true;
+      if (tapTimer.current) window.clearTimeout(tapTimer.current);
+      tapTimer.current = window.setTimeout(() => {
+        tapHandled.current = false;
+      }, 350);
+      go();
+    }
+  };
+  const onCardPointerCancel = () => {
+    downPos.current = null;
+  };
+  const onCardClick = () => {
+    if (tapHandled.current) {
+      tapHandled.current = false;
+      return;
+    }
+    go();
+  };
+  return (
+    <div ref={inViewRef} className="w-[292px] shrink-0 snap-start">
+      <button
+        type="button"
+        aria-label={displayName}
+        tabIndex={0}
+        data-tv-card
+        data-tv-title={displayName}
+        data-tv-kind={entry.kind}
+        data-tv-key={entry.key}
+        data-tv-backdrop={img}
+        onPointerDown={onCardPointerDown}
+        onPointerUp={onCardPointerUp}
+        onPointerCancel={onCardPointerCancel}
+        onClick={onCardClick}
+        className="group relative block aspect-video w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform hover:z-10 hover:scale-[1.03] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]"
+      >
+        {img ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={img}
+            alt={displayName}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
+          />
+        ) : (
+          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#2a2a2a] to-[#111] p-2 text-center">
+            <span className="text-[14px] font-bold leading-tight text-white">{displayName}</span>
+          </span>
+        )}
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/80 to-transparent" />
+        {pct !== undefined && (
+          <span className="absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/30">
+            <span className="block h-full bg-[#e50914]" style={{ width: `${Math.round(pct * 100)}%` }} />
+          </span>
+        )}
+      </button>
+      <div className="mt-2 min-w-0 px-0.5">
+        <p className="truncate text-[14px] font-bold leading-tight text-white/90">{displayName}</p>
+        {progressLabel ? (
+          <p className="mt-0.5 truncate text-[12px] text-white/50">{progressLabel}</p>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -994,7 +1113,7 @@ function PanelContinueRow() {
   return (
     <section data-tv-row="Continuar assistindo" className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
           Continuar assistindo
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -1004,7 +1123,7 @@ function PanelContinueRow() {
       <ShelfStrip label="Continuar assistindo">
         {items.map(({ entry, pr, label, url }) => (
           <div key={entry.key} className="snap-start">
-            <PanelPosterCard
+            <PanelContinueCard
               entry={entry}
               progress={pr.percent}
               progressLabel={label}
@@ -1337,7 +1456,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
         : (focusedMeta?.runtime ?? focusedPanelDuration);
     const focusedDurationText = formatDurationMinutes(focusedDurationLive);
     return (
-      <section className="tv-hero tv-hero-focused relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
+      <section className="tv-hero tv-hero-focused relative h-[62svh] max-h-[600px] min-h-[540px] w-full overflow-hidden">
         {focusedBg && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -1361,7 +1480,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
                 {focusedTitle.kind === "series" ? "Série" : "Filme"}
               </span>
             </div>
-            <h1 className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+            <h1 className="font-display hero-title-2lines text-[clamp(1.75rem,2.9vw,3.5rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
               {focusedTitle.title}
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
@@ -1375,7 +1494,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               {focusedDurationText ? <span>{focusedDurationText}</span> : null}
             </div>
             {focusedTitle.synopsis ? (
-              <p className="mt-3 max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:mt-4 md:text-[15px]">
+              <p className="mt-3 max-w-[600px] text-[15px] leading-[24px] text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:mt-4 md:text-[16px] md:leading-[26px]">
                 {focusedTitle.synopsis}
               </p>
             ) : null}
@@ -1398,7 +1517,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
   }
 
   return (
-    <section className="tv-hero relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
+    <section className="tv-hero relative h-[62svh] max-h-[600px] min-h-[540px] w-full overflow-hidden">
       {bg && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -1439,7 +1558,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               {active.kind === "series" ? "Série" : "Filme"}
             </span>
           </div>
-          <h1 className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+          <h1 className="font-display hero-title-2lines text-[clamp(1.75rem,2.9vw,3.5rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
             {displayName}
           </h1>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
@@ -1464,10 +1583,10 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             </span>
           </div>
           {displayOverview ? (
-            <div className="mt-3 max-w-[520px] md:mt-4">
+            <div className="mt-3 max-w-[600px] md:mt-4">
               <p
                 className={cn(
-                  "text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:text-[15px]",
+                  "text-[15px] leading-[24px] text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:text-[16px] md:leading-[26px]",
                   !heroOverviewExpanded && "line-clamp-2",
                 )}
               >

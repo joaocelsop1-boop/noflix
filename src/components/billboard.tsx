@@ -68,7 +68,7 @@ export function Billboard() {
   const saved = inList(active.slug);
 
   return (
-    <section className="relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
+    <section className="relative h-[62svh] max-h-[600px] min-h-[540px] w-full overflow-hidden">
       {/* per-slide backdrop — cross-fades, never leaves a black hole */}
       <AnimatePresence initial={false}>
         <motion.div
@@ -143,7 +143,7 @@ export function Billboard() {
 
               <motion.h1
                 variants={rise}
-                className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]"
+                className="font-display hero-title-2lines text-[clamp(1.75rem,2.9vw,3.5rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]"
               >
                 {active.name}
               </motion.h1>
@@ -171,7 +171,7 @@ export function Billboard() {
 
               <motion.p
                 variants={rise}
-                className="mt-3 line-clamp-3 hidden max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] sm:block md:mt-4 md:text-[15px]"
+                className="mt-3 line-clamp-3 hidden max-w-[600px] text-[15px] leading-[24px] text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] sm:block md:mt-4 md:text-[16px] md:leading-[26px]"
               >
                 {active.overview}
               </motion.p>
@@ -190,7 +190,7 @@ export function Billboard() {
                 <button
                   type="button"
                   onClick={() => openTitle(active.slug)}
-                  className="focus-brand flex items-center gap-2 rounded-[4px] bg-white/20 px-6 py-3 text-[15px] font-semibold text-white backdrop-blur-sm transition duration-200 hover:bg-white/30 active:scale-[0.98]"
+                  className="focus-brand flex items-center gap-2 rounded-full bg-white/20 px-6 py-3 text-[15px] font-semibold text-white backdrop-blur-sm transition duration-200 hover:bg-white/30 active:scale-[0.98]"
                 >
                   <InfoIcon width={20} height={20} />
                   Mais informações

@@ -202,7 +202,7 @@ function ModalBody({
           </button>
 
           <div className="absolute inset-x-0 bottom-0 z-10 p-5 md:p-9">
-            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(2rem,5vw,3.4rem)] leading-[0.95] text-white drop-shadow-lg">
+            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(1.75rem,3vw,3rem)] leading-[0.95] text-white drop-shadow-lg">
               {title.name}
             </h2>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -614,7 +614,7 @@ function PanelModalBody({
           </button>
 
           <div className="absolute inset-x-0 bottom-0 z-10 p-5 md:p-9">
-            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(2rem,5vw,3.4rem)] leading-[0.95] text-white drop-shadow-lg">
+            <h2 className="max-w-[540px] font-display line-clamp-2 text-[clamp(1.75rem,3vw,3rem)] leading-[0.95] text-white drop-shadow-lg">
               {displayName}
             </h2>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-white/85">

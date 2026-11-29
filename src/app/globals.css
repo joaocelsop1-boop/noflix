@@ -301,7 +301,8 @@ a,
  * ------------------------------------------------------------------ */
 :root {
   --nf-accent: #e50914;
-  --nf-card-w: 186px;
+  /* tudoMineTV: cartão padrão 240px (MineTV ~240–250) — 6 por linha a 1920. */
+  --nf-card-w: 240px;
 }
 
 /* Neon CinePlus — mesma paleta do site de vendas (#07080f / #0f1220,
@@ -329,9 +330,9 @@ a,
   box-shadow: 0 0 35px rgba(229, 9, 20, 0.5);
 }
 
-[data-density="compact"] { --nf-card-w: 152px; }
-[data-density="cozy"] { --nf-card-w: 186px; }
-[data-density="large"] { --nf-card-w: 226px; }
+[data-density="compact"] { --nf-card-w: 200px; }
+[data-density="cozy"] { --nf-card-w: 240px; }
+[data-density="large"] { --nf-card-w: 250px; }
 
 /* reduce-motion preference + OS setting: keep the fades, drop the travel */
 [data-motion="off"] *,
@@ -376,7 +377,12 @@ a,
    animado + logo gigante, login grande e legível a distância, herói e
    fileiras grandes, cartão focado com zoom + anel vermelho + sombra,
    navegação do topo sempre visível e "Baixar aplicativo" escondido. */
-html.tv-mode { font-size: 112.5%; --nf-card-w: 264px; scroll-padding-top: 110px; }
+/* tudoMineTV: o modo TV NÃO infla mais a fonte raiz (112,5% → 100%) nem
+   o cartão (264px → 240px) — era isso que deixava tudo gigante no PC
+   com o Modo TV ligado (título do herói ~115px, cartões 266px). Os
+   tamanhos do modo TV agora são os mesmos do MineTV; o zoom de foco
+   (1.15) e a navegação por setas continuam intactos. */
+html.tv-mode { font-size: 100%; --nf-card-w: 240px; scroll-padding-top: 110px; }
 
 /* "Baixar aplicativo" NÃO existe no modo TV — o cliente já está dentro
    do app na TV (navbar barra/menu/hambúrguer + rodapé). */
@@ -436,7 +442,7 @@ html.tv-mode [data-tv-preview] button:focus-visible {
   outline-offset: 2px;
   box-shadow: 0 0 0 8px rgba(229, 9, 20, 0.45);
 }
-.tv-mode [data-tv-card] + div > p { font-size: 1.05rem; }
+.tv-mode [data-tv-card] + div > p { font-size: 1rem; }
 
 /* ---- Entrada estilo Netflix (splash #nf-boot) ---- */
 html.tv-mode #nf-boot {
@@ -483,7 +489,7 @@ html.tv-mode header [data-tv-nav] {
   gap: 2rem;
 }
 html.tv-mode .tv-nav-link {
-  font-size: 1.15rem;
+  font-size: 0.9rem;
   padding: 0.5rem 0.25rem;
 }
 html.tv-mode .tv-nav-link[aria-current="page"] {
@@ -491,7 +497,7 @@ html.tv-mode .tv-nav-link[aria-current="page"] {
   font-weight: 700;
   box-shadow: inset 0 -3px 0 #e50914;
 }
-html.tv-mode header .wordmark { font-size: 2rem; }
+html.tv-mode header .wordmark { font-size: 1.75rem; }
 
 /* ---- Login de TV: cartão GRANDE centralizado, tudo legível longe ---- */
 html.tv-mode .tv-login { padding: 2rem 3rem; }
@@ -512,14 +518,16 @@ html.tv-mode .tv-login-card {
 }
 html.tv-mode .tv-login-card h1 { font-size: 1.7rem; }
 html.tv-mode .tv-login-card input {
-  font-size: 1.25rem;
-  padding: 1rem 1.25rem;
+  /* tudoMineTV: fonte 1.25rem → 1rem (16px) para o input ficar em ~46px. */
+  font-size: 1rem;
+  padding: 0.65rem 1rem;
 }
 html.tv-mode .tv-login-card label > span { font-size: 0.85rem; }
 html.tv-mode .tv-login-card form { margin-top: 1.75rem; }
 html.tv-mode .tv-login-card [data-tv-primary] {
-  font-size: 1.3rem;
-  padding: 1.1rem;
+  /* tudoMineTV: fonte 1.3rem → 1rem, para o botão ficar em ~46px. */
+  font-size: 1rem;
+  padding: 0.75rem 1rem;
 }
 
 /* ---- tudo58 (QR suporte TV): cartão pequeno de ajuda no canto da tela
@@ -571,14 +579,14 @@ html.tv-mode .tv-support-qr p {
 }
 
 /* ---- Home de TV: herói grande + fileiras generosas ---- */
-html.tv-mode .tv-hero { min-height: 640px; }
+html.tv-mode .tv-hero { min-height: 540px; }
 html.tv-mode .tv-hero h1 {
-  font-size: clamp(2.5rem, 6vw, 5.5rem);
+  font-size: clamp(2rem, 2.9vw, 3.5rem);
 }
-html.tv-mode .tv-hero p { font-size: 1.15rem; }
+html.tv-mode .tv-hero p { font-size: 1rem; }
 html.tv-mode .tv-hero .font-display { letter-spacing: 0.02em; }
 html.tv-mode .row-shell { padding-top: 1.25rem; padding-bottom: 1.25rem; }
-html.tv-mode .row-shell h2 { font-size: 1.6rem; }
+html.tv-mode .row-shell h2 { font-size: 1.3rem; }
 /* tudoTV4: "Explorar tudo" sempre visível no modo TV — o link nasce com
    opacity-0 (só o hover revela, e na TV não há hover) e o motor espacial
    o excluía dos candidatos. Com opacity 1 forçada, o getComputedStyle do
@@ -596,9 +604,10 @@ html.tv-mode footer { font-size: 1rem; }
 /* ---- Detalhe e player (via data-tv-*): botões grandes na TV ---- */
 html.tv-mode [data-tv-scope] { font-size: 1.125rem; }
 html.tv-mode [data-tv-primary] {
-  min-height: 64px;
-  padding: 1rem 2rem;
-  font-size: 1.3rem;
+  /* tudoMineTV: 64px → 48px (MineTV ~42–48px), fonte 1.3rem → 1rem. */
+  min-height: 48px;
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
 }
 html.tv-mode [data-tv-player-overlay] button {
   min-height: 52px;
@@ -606,3 +615,75 @@ html.tv-mode [data-tv-player-overlay] button {
   font-size: 1.15rem;
 }
 html.tv-mode [data-tv-player-overlay] { font-size: 1.15rem; }
+
+/* ------------------------------------------------------------------ *
+ * tudoMineTV — "igual ao MineTV"
+ * ------------------------------------------------------------------ */
+
+/* Título do herói em até 2 linhas SEM "…" (line-clamp corta com
+   reticências; aqui a 3ª linha só é escondida). O h1 já tem
+   leading 0.92, então 2 linhas = 1.84em. */
+.hero-title-2lines {
+  display: block;
+  overflow: hidden;
+  max-height: 1.84em;
+}
+
+/* ---- Barra lateral estilo MineTV (245px) ----
+   Só no desktop fora do modo TV. Em TV a lateral some (o motor de
+   setas só conhece o menu superior — a navegação de TV continua
+   byte a byte como antes) e o conteúdo volta à largura total.
+   O deslocamento do conteúdo usa :has() — nenhuma página precisa
+   mudar: onde há Navbar há lateral, onde não há (login, player)
+   não há deslocamento. */
+html.tv-mode .nf-sidebar { display: none !important; }
+html.tv-mode .nf-navbar { left: 0 !important; }
+@media (min-width: 1024px) {
+  html:not(.tv-mode) body:has(.nf-sidebar) { padding-left: 245px; }
+  html:not(.tv-mode) .nf-navbar-brand { display: none; }
+}
+
+/* ---- QR de suporte no login, modo NORMAL ----
+   O QR de TV (.tv-support-qr) continua existindo só no modo TV
+   (ver acima). Este é o do login normal: mesmo QR, mesma frase,
+   visível antes de entrar, a partir de md (no celular o QR vive
+   em fluxo, abaixo do cartão — ver login/page.tsx). Em TV ele
+   some para não duplicar com o de TV. */
+.support-qr { display: none; }
+@media (min-width: 768px) {
+  .support-qr {
+    position: fixed;
+    right: 1.5rem;
+    bottom: 1.5rem;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    max-width: 340px;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    background: rgba(15, 18, 32, 0.92);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
+  }
+  .support-qr-tile {
+    flex-shrink: 0;
+    padding: 6px;
+    border-radius: 10px;
+    background: #fff;
+  }
+  .support-qr-tile img {
+    display: block;
+    width: 120px;
+    height: 120px;
+  }
+  .support-qr p {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+  }
+}
+html.tv-mode .support-qr { display: none !important; }

@@ -472,7 +472,7 @@ export default function LoginPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Seu nome"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
               />
             </label>
           )}
@@ -488,7 +488,7 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="voce@email.com"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
             />
           </label>
 
@@ -504,7 +504,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
             />
           </label>
 
@@ -519,7 +519,7 @@ export default function LoginPage() {
                 value={whatsapp}
                 onChange={(e) => setWhatsapp(e.target.value)}
                 placeholder="(00) 00000-0000"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-3 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
               />
             </label>
           )}
@@ -537,7 +537,7 @@ export default function LoginPage() {
             type="submit"
             disabled={busy}
             data-tv-primary
-            className="w-full rounded-lg btn-neon py-4 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60 md:py-[18px] md:text-lg"
+            className="w-full rounded-lg btn-neon py-3 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60"
           >
             {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir →" : "Criar conta e assistir →"}
           </button>
@@ -568,6 +568,25 @@ export default function LoginPage() {
           Ao entrar, você concorda com os termos de uso da CinePlus.
         </p>
       </div>
+      {/* tudoMineTV: no celular (abaixo de md) o QR fica em fluxo, abaixo
+          do cartão de login — o .support-qr fixo só aparece a partir de
+          md. Mesmo QR, mesma frase, visível antes de entrar. */}
+      {waHelpUrl && supportQr && (
+        <aside aria-label="Ajuda e suporte" className="mt-5 flex items-center gap-3 rounded-2xl border border-white/10 bg-[#0f1220]/90 p-3 md:hidden">
+          <span className="shrink-0 rounded-[10px] bg-white p-1.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={supportQr}
+              alt="QR code para falar com o suporte no WhatsApp"
+              width={96}
+              height={96}
+            />
+          </span>
+          <p className="text-sm font-semibold leading-snug text-white/90">
+            Precisa de ajuda? Aponte a câmera e fale com o suporte no WhatsApp
+          </p>
+        </aside>
+      )}
       </div>
       {/* tudo58 (QR suporte TV): cartão pequeno no canto, SÓ no modo TV
           (a classe .tv-support-qr é display:none fora de html.tv-mode —
@@ -583,6 +602,25 @@ export default function LoginPage() {
               alt="QR code para falar com o suporte no WhatsApp"
               width={148}
               height={148}
+            />
+          </span>
+          <p>Precisa de ajuda? Aponte a câmera e fale com o suporte no WhatsApp</p>
+        </aside>
+      )}
+      {/* tudoMineTV: o MESMO QR no login NORMAL (fora, antes de entrar).
+          A classe .support-qr só aparece a partir de md e some no modo TV
+          (para não duplicar com o .tv-support-qr acima); no celular o QR
+          vive em fluxo, abaixo do cartão (ver acima). Número lido em
+          tempo de execução de me.support.whatsapp — nunca hardcoded. */}
+      {waHelpUrl && supportQr && (
+        <aside aria-label="Ajuda e suporte" className="support-qr">
+          <span className="support-qr-tile">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={supportQr}
+              alt="QR code para falar com o suporte no WhatsApp"
+              width={120}
+              height={120}
             />
           </span>
           <p>Precisa de ajuda? Aponte a câmera e fale com o suporte no WhatsApp</p>

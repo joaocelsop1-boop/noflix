@@ -225,7 +225,7 @@ export function ShelfStrip({
         onPointerLeave={endDrag}
         onClickCapture={onClickCapture}
         className={cn(
-          "no-scrollbar flex snap-x snap-mandatory scroll-pl-4 items-start gap-2 overflow-x-auto overscroll-x-contain px-4 pb-6 outline-none md:cursor-grab md:gap-2.5 md:px-12 md:scroll-pl-12 md:snap-proximity md:active:cursor-grabbing",
+          "no-scrollbar flex snap-x snap-mandatory scroll-pl-4 items-start gap-4 overflow-x-auto overscroll-x-contain px-4 pb-6 outline-none md:cursor-grab md:gap-5 md:px-12 md:scroll-pl-12 md:snap-proximity md:active:cursor-grabbing",
           contentClassName,
         )}
       >

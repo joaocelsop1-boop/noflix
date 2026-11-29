@@ -31,7 +31,7 @@ export function Row({ row, priority = false }: { row: RowType; priority?: boolea
   return (
     <section data-tv-row={row.title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[19px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
           {row.title}
         </h2>
         {row.hint && (
@@ -90,7 +90,7 @@ export function ContinueRow({
   return (
     <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] md:text-[19px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] md:text-[21px]">
           {title}
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -338,10 +338,10 @@ export function PosterCard({
             progress !== undefined && "pb-6",
           )}
         >
-          <span className="line-clamp-2 text-[11.5px] font-semibold leading-tight text-white poster-caption">
+          <span className="line-clamp-2 text-[14px] font-bold leading-tight text-white poster-caption">
             {title.name}
           </span>
-          <span className="text-[9.5px] uppercase tracking-[0.12em] text-white/55">
+          <span className="text-[11px] uppercase tracking-[0.12em] text-white/55">
             {shortMeta(title)}
           </span>
         </span>
@@ -365,8 +365,8 @@ export function PosterCard({
 
       {/* legenda visível abaixo do pôster (estilo Pobreflix): título + ★ nota + ano */}
       <div className={cn("mt-1.5", rank ? "ml-[48px] md:ml-[62px]" : "")}>
-        <p className="line-clamp-1 px-0.5 text-[11px] font-semibold text-white/90">{title.name}</p>
-        <p className="flex items-center gap-1.5 px-0.5 text-[10px] text-white/50">
+        <p className="line-clamp-1 px-0.5 text-[15px] font-bold text-white/90">{title.name}</p>
+        <p className="flex items-center gap-1.5 px-0.5 text-[12px] text-white/50">
           {title.rating > 0 && (
             <span className="font-semibold text-[#f5c518]">★ {title.rating.toFixed(1)}</span>
           )}

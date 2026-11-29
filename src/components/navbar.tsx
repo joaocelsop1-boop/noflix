@@ -15,17 +15,8 @@ import { cn } from "@/lib/cn";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
 import { supportUrl } from "@/lib/support";
+import { NAV_LINKS, Sidebar } from "@/components/sidebar";
 import type { CatalogueEntry } from "@/lib/catalogue";
-
-const links = [
-  { href: appUrl("/"), label: "Início" },
-  { href: appUrl("/tv-shows"), label: "Séries" },
-  { href: appUrl("/movies"), label: "Filmes" },
-  { href: appUrl("/anime"), label: "Anime" },
-  { href: appUrl("/new-popular"), label: "Novidades" },
-  { href: appUrl("/browse"), label: "Navegar" },
-  { href: appUrl("/my-list"), label: "Minha Lista" },
-];
 
 export function Navbar() {
   const pathname = usePathname();
@@ -123,13 +114,17 @@ export function Navbar() {
   }, []);
 
   return (
-    <header
+    <>
+      {/* tudoMineTV: barra lateral 245px (estilo MineTV) — vive aqui para
+          aparecer em todas as páginas com Navbar. */}
+      <Sidebar />
+      <header
       ref={shellRef}
       /* tudoTV2: marca qual menu está aberto (o motor lê para saber que
          há menu aberto antes de navegar/voltar); ausente = nenhum aberto. */
       data-tv-menu-open={menu ?? undefined}
       className={cn(
-        "fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,box-shadow] duration-500",
+        "nf-navbar fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,box-shadow,left] duration-500 lg:left-[245px]",
         scrolled
           ? "bg-[#0f1220]/95 shadow-[0_8px_30px_rgba(0,0,0,0.55)] backdrop-blur-md"
           : "bg-gradient-to-b from-black/85 via-black/45 to-transparent",
@@ -139,22 +134,27 @@ export function Navbar() {
         {/* tudo49: hambúrguer — o cabeçalho tinha 7 links + logo + busca +
             sino + avatar numa só linha e não cabia em 390px (a fileira
             rolável de links espremia tudo e parecia "misturado"). Abaixo
-            de lg ficam só hambúrguer, logo, busca, sino e avatar; os 7
+            de xl ficam só hambúrguer, logo, busca, sino e avatar; os 7
             links vivem no menu do hambúrguer. */}
         <button
           type="button"
           onClick={() => setMenu((m) => (m === "mobile" ? null : "mobile"))}
           aria-label="Menu"
           aria-expanded={menu === "mobile"}
-          className="focus-brand grid h-9 w-9 shrink-0 place-items-center rounded-full text-white transition hover:bg-white/10 lg:hidden"
+          className="focus-brand grid h-9 w-9 shrink-0 place-items-center rounded-full text-white transition hover:bg-white/10 xl:hidden"
         >
           {menu === "mobile" ? <CloseIcon width={20} height={20} /> : <MenuIcon width={20} height={20} />}
         </button>
 
-        <Wordmark className="text-[22px] md:text-[26px]" />
+        {/* tudoMineTV: a logo vive na lateral no desktop (fora do modo TV
+            o .nf-navbar-brand some em lg+ — ver globals.css); no celular
+            e na TV ela fica aqui. */}
+        <span className="nf-navbar-brand shrink-0">
+          <Wordmark className="text-[24px] md:text-[28px]" />
+        </span>
 
-        <ul data-tv-nav className="hidden items-center gap-5 text-[13.5px] xl:gap-6 lg:flex">
-          {links.map((link) => {
+        <ul data-tv-nav className="hidden items-center gap-5 text-[14px] xl:gap-6 xl:flex">
+          {NAV_LINKS.map((link) => {
             const active =
               link.href === appUrl("/")
                 ? pathname === "/" || pathname === appUrl("/")
@@ -515,7 +515,7 @@ export function Navbar() {
         </div>
       </nav>
 
-      {/* tudo49: menu do hambúrguer (só abaixo de lg) — os 7 links + baixar
+      {/* tudo49: menu do hambúrguer (só abaixo de xl) — os 7 links + baixar
           app + suporte. Fecha ao navegar (o useEffect de pathname zera o
           menu) e ao tocar num item. */}
       <AnimatePresence>
@@ -526,7 +526,7 @@ export function Navbar() {
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18 }}
             data-tv-menu-open
-            className="border-t border-white/10 bg-[#0f1220]/98 px-4 pb-4 pt-2 shadow-2xl backdrop-blur-xl lg:hidden"
+            className="border-t border-white/10 bg-[#0f1220]/98 px-4 pb-4 pt-2 shadow-2xl backdrop-blur-xl xl:hidden"
           >
             {/* tudo56: "Entrar" no menu do hambúrguer (mobile) — no menu
                 antigo nem o link do avatar existia aqui. */}
@@ -539,7 +539,7 @@ export function Navbar() {
                 Entrar
               </Link>
             )}
-            {links.map((link) => {
+            {NAV_LINKS.map((link) => {
               // "Início" (href /app) só é ativo na home: pathname é "/" no
               // 1º carregamento (Traefik tira o /app) e "/app" após navegar.
               // startsWith("/app") marcaria Início em TODAS as páginas.
@@ -585,6 +585,7 @@ export function Navbar() {
           </motion.div>
         )}
       </AnimatePresence>
-    </header>
+      </header>
+    </>
   );
 }
