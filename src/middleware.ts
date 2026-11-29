@@ -62,6 +62,17 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
   // loggedIn === null means the panel could not be reached: let it through.
+  /* tudoTV3: o `?tv=1` (APK de TV) vira header de requisição para o
+     layout saber que é TV no servidor — o layout raiz não recebe
+     searchParams, e o middleware é o único lugar do servidor que vê a
+     query. O header só existe quando a flag está na URL; sem ele, o
+     comportamento é exatamente o de antes. No redirect (deslogado), a
+     flag sobrevive porque o clone da URL preserva a query. */
+  if (request.nextUrl.searchParams.get("tv") === "1") {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-nf-tv", "1");
+    return NextResponse.next({ request: { headers: requestHeaders } });
+  }
   return NextResponse.next();
 }
 
@@ -92,5 +103,12 @@ export const config = {
     "/title/:path*",
     "/genre/:path*",
     "/settings/:path*",
+    /* tudoTV4 (frente B, 2): /planos também precisa do header x-nf-tv na
+       carga fria direta com ?tv=1 — sem isto, o layout não sabia que era
+       TV e o "Baixar aplicativo" piscava antes do toggle do provider.
+       "/login" NÃO entra aqui de propósito: é a porta de entrada de quem
+       está deslogado, e o guard acima redirecionaria /login → /app/login
+       em loop (o Traefik tira o /app e o Next volta a ver /login). */
+    "/planos/:path*",
   ],
 };

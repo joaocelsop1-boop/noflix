@@ -63,12 +63,14 @@ function rectOf(el: Element): Rect | null {
  *   busca): o Enter não faz nada neles — as setas já são nativas ali e
  *   o volume/avanço vive nas teclas ↑/↓ e ←/→ com o vídeo focado;
  * - `[data-tv-no-focus]`: opt-out explícito de outros builders;
- * - dentro de `.opacity-0` ou com `style.opacity = 0` no ancestral
- *   (o chrome do player some com opacity quando esconde — os botões
- *   continuam no DOM com retângulo, mas não são visíveis nem
+ * - dentro de ancestral com opacidade COMPUTADA 0 (classe `.opacity-0`
+ *   ou inline — o chrome do player some com opacity quando esconde; os
+ *   botões continuam no DOM com retângulo, mas não são visíveis nem
  *   acionáveis; o `focus-within:opacity-100` do chrome os revela de
  *   novo quando o foco já está neles, então só a ENTRADA por setas é
- *   bloqueada);
+ *   bloqueada). tudoTV4: a checagem é COMPUTADA, não por classe — o
+ *   link "Explorar tudo" nasce com `.opacity-0` mas o CSS do modo TV
+ *   força opacity 1 nele, então ele passa e vira candidato;
  * - dentro de `#nf-boot` (splash), `aria-hidden`, `[inert]` ou com
  *   `visibility: hidden` / `display: none`.
  * As "bolinhas" do herói NÃO estão aqui: são botões reais (HeroThumb no
@@ -76,16 +78,20 @@ function rectOf(el: Element): Rect | null {
  * ação. O único caso sem efeito visível é clicar na miniatura do slide
  * já ativo (nada muda porque já se está nele).
  */
-function isActionableCandidate(el: Element): boolean {
+function isActionableCandidate(el: Element, ignoreAncestorOpacity = false): boolean {
   if (el.matches('input[type="range"], [role="slider"]')) return false;
   if (el.closest("[data-tv-no-focus]")) return false;
-  if (el.closest(".opacity-0")) return false;
   if (el.closest("#nf-boot")) return false;
   if (el.closest('[aria-hidden="true"]')) return false;
   if (el.closest("[inert]")) return false;
-  // Ancestral com opacity 0 inline (animação de entrada do framer-motion).
+  // tudoTV4: ancestral com opacidade 0 COMPUTADA (classe ou inline —
+  // ex. animação de entrada do framer-motion e o chrome do player).
+  // Antes era só `el.closest(".opacity-0")`, o que excluía o link
+  // "Explorar tudo" mesmo com o CSS da TV forçando opacity 1 nele.
+  // `ignoreAncestorOpacity` é só para o [data-tv-primary] (fix 6).
   for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
-    if (p.style.opacity === "0" || p.style.visibility === "hidden") return false;
+    const ps = getComputedStyle(p);
+    if ((!ignoreAncestorOpacity && ps.opacity === "0") || ps.visibility === "hidden") return false;
   }
   if ((el as HTMLElement).offsetParent === null && getComputedStyle(el).position !== "fixed") return false;
   const style = getComputedStyle(el);
@@ -93,10 +99,22 @@ function isActionableCandidate(el: Element): boolean {
   return rectOf(el) !== null;
 }
 
+/**
+ * tudoTV4 (fix 6): o [data-tv-primary] vale mesmo dentro do chrome
+ * auto-escondido do player (play/pause) — ignora SÓ a regra do ancestral
+ * com opacity 0; o resto (visibilidade, display, opacidade do próprio
+ * elemento, retângulo) continua valendo. Seguro porque o container do
+ * chrome já tem `focus-within:opacity-100`: focar o botão revela o chrome.
+ */
+function isPrimaryFocusable(el: Element): boolean {
+  if ((el as HTMLButtonElement).disabled) return false;
+  return isActionableCandidate(el, true);
+}
+
 function collectCandidates(scope: Element | Document): Element[] {
   const scopeRoot = scope === document ? document : scope;
   const nodes = Array.from(scopeRoot.querySelectorAll(CANDIDATE_SELECTOR));
-  return nodes.filter(isActionableCandidate);
+  return nodes.filter((el) => isActionableCandidate(el));
 }
 
 /** Último [data-tv-scope] no documento (modal / sheet / detalhe) ou o documento. */
@@ -150,18 +168,23 @@ function pickNext(current: Rect, candidates: Element[], dir: "left" | "right" | 
 
 function readCardDetail(card: Element): TvFocusTitleDetail {
   const d = (card as HTMLElement).dataset;
-  const rating = d.rating !== undefined && d.rating !== "" ? Number(d.rating) : undefined;
-  const year = d.year !== undefined && d.year !== "" ? Number(d.year) : undefined;
+  /* tudoTV4: o cartão escreve os atributos com o prefixo `data-tv-*`
+     (dataset.tvTitle, tvSynopsis, tvRating, tvYear, tvDuration,
+     tvBackdrop, tvKind, tvKey) — o leitor lia as chaves SEM o prefixo,
+     então o payload chegava vazio e o herói focado descartava. Não há
+     `data-tv-panel-key` no cartão: panelKey não é lido (nunca inventar
+     o atributo). */
+  const rating = d.tvRating !== undefined && d.tvRating !== "" ? Number(d.tvRating) : undefined;
+  const year = d.tvYear !== undefined && d.tvYear !== "" ? Number(d.tvYear) : undefined;
   return {
-    key: d.key || undefined,
-    title: d.title || undefined,
-    synopsis: d.synopsis || undefined,
+    key: d.tvKey || undefined,
+    title: d.tvTitle || undefined,
+    synopsis: d.tvSynopsis || undefined,
     rating: rating !== undefined && Number.isFinite(rating) ? rating : undefined,
     year: year !== undefined && Number.isFinite(year) ? year : undefined,
-    duration: d.duration || undefined,
-    backdrop: d.backdrop || undefined,
-    kind: d.kind || undefined,
-    panelKey: d.panelKey || undefined,
+    duration: d.tvDuration || undefined,
+    backdrop: d.tvBackdrop || undefined,
+    kind: d.tvKind || undefined,
   };
 }
 
@@ -219,7 +242,9 @@ function TvSpatialNav({ enabled }: { enabled: boolean }) {
       scope === document
         ? (document.querySelector("[data-tv-primary]") as HTMLElement | null)
         : (scope.querySelector("[data-tv-primary]") as HTMLElement | null);
-    if (primary && isStillFocusable(primary)) {
+    /* tudoTV4 (fix 6): o primary vale mesmo dentro do chrome
+       auto-escondido (isPrimaryFocusable ignora só o ancestral opacity 0). */
+    if (primary && isPrimaryFocusable(primary)) {
       focusElement(primary);
       return;
     }
@@ -264,7 +289,7 @@ function TvSpatialNav({ enabled }: { enabled: boolean }) {
           );
           const primary = scope.querySelector("[data-tv-primary]") as HTMLElement | null;
           const target =
-            primary && isStillFocusable(primary)
+            primary && isPrimaryFocusable(primary)
               ? primary
               : (collectCandidates(scope)[0] as HTMLElement | undefined);
           if (target) focusElement(target);

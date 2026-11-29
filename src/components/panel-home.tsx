@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
 import { fetchPanelMe } from "@/lib/panel";
+import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import { cleanTitle, titleKey } from "@/lib/title-clean";
 import { useInViewOnce, useTmdbMeta, useTmdbMetas } from "@/lib/tmdb-client";
 import type { TmdbMeta } from "@/lib/tmdb-types";
@@ -318,7 +319,7 @@ export function PanelPosterCard({
      com o PosterCard do TMDB, sempre viu). A retomada ("Continuar
      assistindo", que passa playUrl) continua indo direto para o play,
      no minuto/episódio certo. */
-  const { openPanel, settings } = useStore();
+  const { openPanel, settings, progress: watchProgress } = useStore();
   /* tudoTV: só vale quando o modo TV está ativo — fora dele, todos os
      handlers de foco abaixo são no-ops e nada muda. */
   const { enabled: tvMode } = useTvMode();
@@ -336,6 +337,10 @@ export function PanelPosterCard({
           title: entry.name,
           year: entry.year,
           kind: entry.kind,
+          /* tudoTV4: details SÓ no modo TV — sem ele o servidor nunca
+             busca o runtime e o data-tv-duration não existe (o herói
+             nunca mostra duração). Fora da TV, sem custo extra. */
+          details: tvMode,
         }
       : null,
   );
@@ -386,8 +391,14 @@ export function PanelPosterCard({
   const tapHandled = useRef(false);
   const tapTimer = useRef<number | null>(null);
   const go = () => {
-    if (playUrl) router.push(playUrl);
-    else openPanel(entry);
+    if (playUrl) {
+      /* tudoTV4: "Continuar assistindo" vai direto ao play, sem passar
+         pelo modal — aquece o stream ANTES de navegar, senão o player
+         chega frio (o prefetch só existia no modal). A navegação não
+         muda; sem painel no entry, o prefetch é no-op. */
+      prefetchPanelStream(entry, watchProgress);
+      router.push(playUrl);
+    } else openPanel(entry);
   };
   const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "touch") return;
@@ -1034,8 +1045,9 @@ function formatDurationMinutes(min?: number): string | undefined {
  * todos os cartazes falharem — o herói nunca fica vazio.
  */
 function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
-  const router = useRouter();
-  const { openPanel } = useStore();
+  const { openPanel, progress } = useStore();
+  /* tudoTV4: o prefetch do título focado só vale no modo TV. */
+  const { enabled: tvMode } = useTvMode();
   /* tudoTV2: herói do título focado — ouve o `tv:focus-title` do motor
      de foco e mostra o último título focado no lugar do herói rotativo;
      sem foco ainda, o herói normal. O botão Assistir abre o detalhe com
@@ -1071,6 +1083,16 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
     () => (focusedTitle?.key ? candidates.find((e) => e.key === focusedTitle.key) : undefined),
     [focusedTitle, candidates],
   );
+  /* tudoTV4: quando o `tv:focus-title` chega com um título focado,
+     pré-resolve o stream dele — o aquecimento roda enquanto o usuário
+     navega por setas, então o play abre quente. Só no modo TV (o evento
+     só existe lá) e só com a entrada do catálogo. */
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  useEffect(() => {
+    if (!tvMode || !focusedEntry) return;
+    prefetchPanelStream(focusedEntry, progressRef.current);
+  }, [tvMode, focusedEntry]);
   const [dead, setDead] = useState<ReadonlySet<string>>(new Set());
   // Pré-carrega os cartazes dos 12 primeiros candidatos e tira da lista os
   // que não carregam — sem travar a inicial: o primeiro slide aparece na
@@ -1192,7 +1214,10 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
+        {/* tudoTV4: o gradiente 100% opaco apagava a metade esquerda da
+            arte (na TV e no celular — ex. Resident Evil). Suavizado: a
+            arte continua visível por baixo do texto. */}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
         <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
           <div key={`focused-copy-${focusedTitle.key ?? focusedTitle.title}`} className="max-w-[640px]">
@@ -1265,7 +1290,8 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
         />
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
+      {/* tudoTV4: idem herói focado — gradiente suavizado, arte visível. */}
+      <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
       {/* tudo49: mesmo teto do herói do visitante (billboard.tsx) — o bloco
@@ -1325,9 +1351,13 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             </div>
           ) : null}
           <div className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
+            {/* tudoTV4: antes era router.push direto — o play chegava frio
+                ao player (sem modal, sem prefetch: 55 s vs ~20 s com
+                modal). openPanel abre o detalhe igual ao herói focado e
+                aos cartões, e o modal dispara o prefetch. */}
             <button
               type="button"
-              onClick={() => router.push(panelPlayUrl(active))}
+              onClick={() => openPanel(active)}
               className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
             >
               <span className="grid h-6 w-6 place-items-center rounded-full bg-white">

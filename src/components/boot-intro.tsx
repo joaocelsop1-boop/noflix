@@ -66,7 +66,13 @@ export function BootIntro({ posters = [], hidden = false }: { posters?: string[]
           único desfecho compatível com as duas decisões: sem preto+logo,
           sem mural inventado no boot logado, e a primeira coisa que o
           cliente vê é a arte do catálogo dele. O caminho deslogado não
-          muda (mural + animação de 1,2 s). */}
+          muda (mural + animação de 1,2 s).
+          tudoTV3: exceção NA TV — o layout passa hidden=false para o
+          logado quando detecta TV (mesma lista de UA do cliente, ou o
+          header `x-nf-tv` do middleware com `?tv=1`) E há capas para o
+          mural; aí o boot nasce visível e o script inline abaixo toca
+          a abertura completa (~1,2 s) antes de esconder. Sem capas, o
+          hidden continua true e o preto+logo não volta. */}
       <div id="nf-boot" aria-hidden="true" className={hidden ? "nf-boot-gone" : undefined}>
         {/* tudo55: mural de capas REAIS atrás da marca — só quando o layout
             passa capas (visitante deslogado). As 8 primeiras carregam

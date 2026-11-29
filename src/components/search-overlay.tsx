@@ -10,6 +10,7 @@ import { CloseIcon, SearchIcon } from "@/components/icons";
 import { useStore } from "@/components/store";
 import { fetchPanelMe } from "@/lib/panel";
 import { useInViewOnce, useTmdbMeta } from "@/lib/tmdb-client";
+import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
 
 const genreColors = [
@@ -158,7 +159,7 @@ function SearchOverlayMeta({
 export function SearchOverlay() {
   const router = useRouter();
   const pathname = usePathname();
-  const { searchOpen, setSearchOpen } = useStore();
+  const { searchOpen, setSearchOpen, progress } = useStore();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<CatalogueEntry[]>([]);
   const [searching, setSearching] = useState(false);
@@ -257,6 +258,10 @@ export function SearchOverlay() {
     setNavigating(true);
     if (navigatingTimer.current) window.clearTimeout(navigatingTimer.current);
     navigatingTimer.current = window.setTimeout(() => setNavigating(false), 8000);
+    /* tudoTV4: a busca vai direto ao play, sem passar pelo modal — aquece
+       o stream ANTES de navegar, senão o player chega frio. A navegação
+       não muda; sem painel no entry, o prefetch é no-op. */
+    prefetchPanelStream(entry, progress);
     router.push(panelPlayUrl(entry));
   };
 

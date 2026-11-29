@@ -272,6 +272,19 @@ export function Player({
   const [nativeMode, setNativeMode] = useState(isPanelTitle);
   const [nativeState, setNativeState] = useState<"loading" | "ready" | "none">("loading");
   const [nativeSources, setNativeSources] = useState<NativeSource[]>([]);
+  /** tudoTV4 (frente B — convergência do overlay): a chave dos parâmetros
+      do último stream resolvido (ok ou sem stream). O efeito de resolução
+      abaixo roda de novo quando uma identidade de objeto muda (ex.:
+      `title.panel` recriado) — sem este guarda, cada re-execução voltava
+      o nativeState para "loading", desmontava o NativePlayer e o play
+      recomeçava do zero: o overlay cicla "Buscando o stream…" →
+      "Carregando vídeo…" sem nunca chegar ao 1º quadro. Com a chave
+      resolvida, a re-execução é no-op e o player continua de onde está. */
+  const resolvedStreamKeyRef = useRef<string | null>(null);
+  /** tudoTV4 (frente B, 7a): o autoplay foi bloqueado (nem mudo o vídeo
+      andou) — o overlay do pai NÃO cai (o 1º quadro ainda não veio), só
+      fica transparente para o botão central de play do filho aparecer. */
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   /** tudo55 (FALHA 1): o primeiro quadro do NativePlayer já foi
       apresentado — enquanto não, a arte do pai fica por cima do player
       (abaixo). O "ready" só diz que o stream resolveu; o vídeo ainda
@@ -423,7 +436,10 @@ export function Player({
      herdavam o firstFrame=true do play anterior e a arte do pai nunca
      voltava na transição loading → ready. */
   useEffect(() => {
-    if (picked) setFirstFrame(false);
+    if (picked) {
+      setFirstFrame(false);
+      setAutoplayBlocked(false);
+    }
   }, [picked, season, episode]);
 
   /* tudo58 (FALHA 1): o modal que originou este play continua aberto
@@ -743,6 +759,12 @@ export function Player({
     /* sem episódio escolhido ainda (seletor de série do painel): não busca
        o stream — o vídeo só começa depois que o usuário escolhe. */
     if (!nativeMode || !picked) return;
+    /* tudoTV4 (frente B — convergência): mesma chave, já resolvido — não
+       volta para "loading" nem limpa as fontes (ver resolvedStreamKeyRef
+       acima). Sem isto, qualquer re-execução do efeito remontava o
+       NativePlayer e o overlay piscava entre os estados sem parar. */
+    const resolveKey = `${isPanelTitle ? "panel" : "tmdb"}:${title.tmdbId}:${title.panel?.id ?? ""}:${title.panel?.type ?? ""}:${title.panel?.ext ?? ""}:${season}:${episode}:${panelRetry}`;
+    if (resolvedStreamKeyRef.current === resolveKey) return;
     let alive = true;
     setNativeState("loading");
     setNativeSources([]);
@@ -765,6 +787,8 @@ export function Player({
     /* 403 do stream (ramo do painel e ramo TMDB): sessão encerrada ou
        falta de plano — o gate vive aqui, nunca no prefetch. */
     const applyStream403 = async (res: Response) => {
+      /* tudoTV4: 403 também é terminal para esta chave (ver acima). */
+      resolvedStreamKeyRef.current = resolveKey;
       const data = (await res.json().catch(() => null)) as {
         reason?: string;
       } | null;
@@ -797,7 +821,19 @@ export function Player({
         reason?: string;
         sources?: Array<Record<string, unknown>>;
       } | null) => {
-        if (!alive || !data) return;
+        if (!alive) return;
+        /* tudoTV4 (frente B — convergência): sem JSON (stream respondeu
+           não-OK sem 403), o overlay NÃO pode ficar em "Buscando o
+           stream…" para sempre — é erro terminal para esta chave, e a
+           tela "painel sem stream" aparece com o "Tentar novamente". */
+        if (!data) {
+          resolvedStreamKeyRef.current = resolveKey;
+          setPanelError("O painel não devolveu um stream para este título agora.");
+          setNativeState("none");
+          return;
+        }
+        /* tudoTV4: resolvido (com ou sem fontes) — marca a chave. */
+        resolvedStreamKeyRef.current = resolveKey;
         /* normaliza o que o painel devolve para o NativeSource: o painel
            marca live como type "m3u8" e o player espera "hls" | "mp4" */
         const sources: NativeSource[] = (data.sources ?? [])
@@ -852,7 +888,10 @@ export function Player({
             : null;
           applyPanelData(data);
         } catch {
-          if (alive) setNativeState("none");
+          if (alive) {
+            resolvedStreamKeyRef.current = resolveKey;
+            setNativeState("none");
+          }
         }
       })();
       return () => {
@@ -862,6 +901,7 @@ export function Player({
 
     const tmdbId = title.tmdbId;
     if (!tmdbId) {
+      resolvedStreamKeyRef.current = resolveKey;
       setNativeState("none");
       return;
     }
@@ -875,6 +915,8 @@ export function Player({
 
     const applyTmdbData = (data: { ok?: boolean; sources?: NativeSource[] } | null) => {
       if (!alive) return;
+      /* tudoTV4: resolvido (com ou sem fontes) — marca a chave. */
+      resolvedStreamKeyRef.current = resolveKey;
       const sources = data?.sources ?? [];
       if (data?.ok && sources.length) {
         setNativeSources(sources);
@@ -906,7 +948,10 @@ export function Player({
           : null;
         applyTmdbData(data);
       } catch {
-        if (alive) setNativeState("none");
+        if (alive) {
+          resolvedStreamKeyRef.current = resolveKey;
+          setNativeState("none");
+        }
       }
     })();
 
@@ -1262,13 +1307,22 @@ export function Player({
       desmontando: nada a fazer. */
   const playPathRef = useRef<string | null>(null);
   const leaveTimerRef = useRef<number | null>(null);
+  /** tudoTV4 (frente B, 1b): a saída está em curso — o cleanup de desmonte
+      NÃO pode matar o watchdog do leaveRoute (era o que deixava o 2º
+      Voltar morto: o back() corria contra o traverse do Next, o Player
+      desmontava e o timer morria junto). */
+  const leavingRef = useRef(false);
 
   /** tudo54: sai da rota — volta para a página anterior; se não há entrada
       anterior, o back() não faz nada e o watchdog cai para a Início. A URL
       muda na hora quando o back funciona (a troca de URL é síncrona na
-      travessia), então 700 ms bastam para detectar o Voltar morto. */
+      travessia), então 700 ms bastam para detectar o Voltar morto.
+      tudoTV4 (1b): o watchdog sobrevive ao desmonte (ver leavingRef) — se
+      o back() vingar, o href mudou e o timer é no-op; se morrer, o push
+      para a Início ainda acontece. */
   const leaveRoute = useCallback(() => {
     const before = window.location.href;
+    leavingRef.current = true;
     try {
       router.back();
     } catch {
@@ -1277,6 +1331,7 @@ export function Player({
     if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
     leaveTimerRef.current = window.setTimeout(() => {
       leaveTimerRef.current = null;
+      leavingRef.current = false;
       if (window.location.href === before) router.push(appUrl("/"));
     }, 700);
   }, [router]);
@@ -1304,10 +1359,14 @@ export function Player({
 
   /* mount: captura o pathname da rota e limpa o watchdog ao desmontar (o
      back que deu certo desmonta o Player e o timer não pode disparar
-     depois). */
+     depois). tudoTV4 (1b): com a saída em curso (leavingRef), o timer
+     SOBREVIVE ao desmonte — é ele que salva o Voltar quando o back() foi
+     engolido pelo traverse do Next; o href igual é o que impede o push
+     quando a saída vingou. */
   useEffect(() => {
     playPathRef.current = window.location.pathname;
     return () => {
+      if (leavingRef.current) return;
       if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
       leaveTimerRef.current = null;
     };
@@ -1317,20 +1376,33 @@ export function Player({
     if (tvEnabled) {
       /* tudoTV2: no modo TV, o tv-history é dono do Voltar — as camadas
          "player" / "detail" substituem a guarda do tudo54 (sem ela, os
-         dois popstates agiriam juntos no mesmo Voltar). O close do
-         "detail" sai da rota (o mesmo leaveRoute do 2º Voltar antigo),
-         com o setTimeout(0) para não disparar a travessia dentro do
-         despacho do popstate. */
+         dois popstates agiriam juntos no mesmo Voltar).
+         tudoTV4 (frente B, 1a): o close do "detail" navega DIRETO para a
+         Início com router.push — sem depender do back() (o 1º back só
+         come a guarda de mesma URL e o 2º corria contra o traverse do
+         Next, deixando o Voltar morto e cada Voltar seguinte só comendo
+         e re-armando a guarda). O push sai do setTimeout(0) para não
+         disparar a travessia dentro do despacho do popstate; o
+         leaveRoute continua como backup no caminho não-TV e no Escape
+         fora da TV. A camada "player" NÃO muda (close setPicked(false)
+         — player → detalhe funciona). */
       if (picked) {
         tvHistoryRemoveLayer("detail");
         tvHistoryPushLayer("player", "player", () => setPicked(false));
       } else {
         tvHistoryRemoveLayer("player");
         tvHistoryPushLayer("detail", "detail", () => {
-          window.setTimeout(() => leaveRoute(), 0);
+          window.setTimeout(() => router.push(appUrl("/")), 0);
         });
       }
-      return;
+      /* tudoTV4: sem camadas velhas no desmonte — a camada "detail" com
+         o close de push não pode sobreviver à saída da rota e comer um
+         Voltar na Início depois. Na troca picked, o cleanup roda antes
+         do re-push da camada certa. */
+      return () => {
+        tvHistoryRemoveLayer("player");
+        tvHistoryRemoveLayer("detail");
+      };
     }
     if (picked) {
       /* tocando: garante a guarda do player — reaproveita a do detalhe
@@ -1343,7 +1415,7 @@ export function Player({
        só vira guarda do detalhe, sem tocar no histórico. O próximo Voltar
        sai da rota pelo handler abaixo. */
     if (guardModeRef.current === "player") guardModeRef.current = "detail";
-  }, [picked, armGuard, tvEnabled, leaveRoute]);
+  }, [picked, armGuard, tvEnabled, leaveRoute, router]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1488,6 +1560,11 @@ export function Player({
         if (episodesOpen) setEpisodesOpen(false);
         else if (menu) setMenu(false);
         else if (picked) setPicked(false);
+        /* tudoTV4 (frente B, 1a): Escape no detalhe EM MODO TV vai direto
+           para a Início com push — o router.back() aqui só comia a guarda
+           do tv-history e o close dela corria contra o traverse (o mesmo
+           Voltar morto do botão). Fora da TV, segue o back() de sempre. */
+        else if (tvEnabledRef.current) router.push(appUrl("/"));
         else router.back();
         return;
       }
@@ -1692,7 +1769,14 @@ export function Player({
             <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-transparent" />
             <button
               type="button"
-              onClick={() => router.back()}
+              /* tudoTV4 (frente B, 1a): Voltar do detalhe EM MODO TV vai
+                 direto para a Início com push — o back() só comia a guarda
+                 e o 2º back corria contra o traverse do Next (Voltar
+                 morto). Fora da TV, segue o back() de sempre. */
+              onClick={() => {
+                if (tvEnabledRef.current) router.push(appUrl("/"));
+                else router.back();
+              }}
               aria-label="Voltar"
               className="absolute left-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-black/80 md:left-6 md:top-5"
             >
@@ -2065,26 +2149,36 @@ export function Player({
           falta o quadro ("Carregando vídeo…"). */}
       {picked && nativeActive && !planBlocked && (nativeState === "loading" || !firstFrame) && (
         <div className="pointer-events-none absolute inset-0 z-[25] overflow-hidden">
-          {/* tudo25: a imagem grande do filme atrás do spinner — o player
+          {/* tudoTV4 (frente B, 7a/7b — overlay ÚNICO): com o autoplay
+              bloqueado, o overlay NÃO desmonta (o 1º quadro ainda não
+              veio) — só fica transparente, para o botão central de play
+              do filho aparecer por cima da arte sem dois textos de
+              carregamento concorrendo. O toque passa pelo overlay
+              (pointer-events-none) e cai na superfície do filho. */}
+          {autoplayBlocked ? null : (
+            <>
+              {/* tudo25: a imagem grande do filme atrás do spinner — o player
               nasce da imagem, nunca de uma tela preta. */}
-          <div className="absolute inset-0 bg-gradient-to-br from-[#1a1033] via-[#0d1526] to-black" />
-          {playerPoster ? (
-            <img
-              src={playerPoster}
-              alt=""
-              aria-hidden
-              className="absolute inset-0 h-full w-full object-cover"
-            />
-          ) : null}
-          <div className="absolute inset-0 bg-black/55" />
-          <div className="absolute inset-0 grid place-items-center">
-            <div className="flex flex-col items-center gap-2.5">
-              <span className="h-7 w-7 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
-              <p className="text-[12px] font-medium text-white/55">
-                {nativeState === "loading" ? "Buscando o stream…" : "Carregando vídeo…"}
-              </p>
-            </div>
-          </div>
+              <div className="absolute inset-0 bg-gradient-to-br from-[#1a1033] via-[#0d1526] to-black" />
+              {playerPoster ? (
+                <img
+                  src={playerPoster}
+                  alt=""
+                  aria-hidden
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              ) : null}
+              <div className="absolute inset-0 bg-black/55" />
+              <div className="absolute inset-0 grid place-items-center">
+                <div className="flex flex-col items-center gap-2.5">
+                  <span className="h-7 w-7 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
+                  <p className="text-[12px] font-medium text-white/55">
+                    {nativeState === "loading" ? "Buscando o stream…" : "Carregando vídeo…"}
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -2153,6 +2247,11 @@ export function Player({
           /* tudo55 (FALHA 1): o 1º quadro apresentado levanta a arte do pai
              (overlay acima) — o "ready" sozinho não levanta. */
           onFirstFrame={() => setFirstFrame(true)}
+          /* tudoTV4 (frente B, 7a): autoplay bloqueado NÃO é 1º quadro —
+             o sinal separado só deixa o overlay do pai transparente para
+             o botão central de play aparecer, sem derrubar o overlay nem
+             descartar o prefetch (o onFirstFrame fazia os dois). */
+          onAutoplayBlocked={() => setAutoplayBlocked(true)}
           onError={() => {
             /* tudo55 (FALHA 1): sem 1º quadro, a arte do pai não pode
                continuar por cima — é a tela de erro que tem que aparecer. */

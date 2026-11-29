@@ -72,6 +72,7 @@ export function NativePlayer({
   onEnded,
   onError,
   onFirstFrame,
+  onAutoplayBlocked,
   onNext,
   nextLabel,
   isPanel = false,
@@ -102,6 +103,10 @@ export function NativePlayer({
       verdade — avisa aqui (ver markFirstFrame), em vez de o pai adivinhar
       pelo nativeState "ready". */
   onFirstFrame?: () => void;
+  /** tudoTV4 (frente B, 7a): o autoplay foi bloqueado (nem mudo o vídeo
+      andou) — NÃO é 1º quadro: o pai só deixa o overlay transparente
+      para o botão central de play aparecer, sem derrubar o overlay. */
+  onAutoplayBlocked?: () => void;
   /** play the next episode — powers the Netflix-style end card */
   onNext?: () => void;
   nextLabel?: string;
@@ -164,6 +169,13 @@ export function NativePlayer({
    * 'playing' direto. Também avisa o pai (onFirstFrame), que segura a
    * arte dele até aqui. Chamar de novo depois do 1º quadro é inofensivo
    * (setState idempotente).
+   * tudoTV4 (frente B — overlay final limpo): o rVFC tem um teto de 2s —
+   * se o vídeo já está tocando e o callback não chega (WebView/TV que
+   * não apresenta o quadro por essa via), o 1º quadro é dado como certo:
+   * sem o teto, o overlay do pai ("Carregando vídeo…") ficava no DOM
+   * com o vídeo já tocando — foi o que a amostra ao vivo mostrou. O
+   * rVFC normal dispara em milissegundos, então o teto não reabre o
+   * preto do tudo54; só impede o overlay de ficar preso para sempre.
    */
   const markFirstFrame = useCallback(() => {
     const done = () => {
@@ -181,10 +193,21 @@ export function NativePlayer({
       }
     ).requestVideoFrameCallback;
     if (typeof rVFC === "function") {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        done();
+      };
+      const fallback = window.setTimeout(finish, 2000);
       try {
-        rVFC.call(video, () => done());
+        rVFC.call(video, () => {
+          window.clearTimeout(fallback);
+          finish();
+        });
         return;
       } catch {
+        window.clearTimeout(fallback);
         /* cai no imediato abaixo */
       }
     }
@@ -245,10 +268,20 @@ export function NativePlayer({
   /* tudo55 (FALHA 1): espelho do onFirstFrame — o handler de 'playing'
      vive numa closure antiga (efeito de listeners), igual ao onErrorRef. */
   const onFirstFrameRef = useRef(onFirstFrame);
+  /* tudoTV4 (frente B, 7a): espelho do onAutoplayBlocked — mesmo motivo. */
+  const onAutoplayBlockedRef = useRef(onAutoplayBlocked);
   useEffect(() => {
     onErrorRef.current = onError;
     onFirstFrameRef.current = onFirstFrame;
-  }, [onError, onFirstFrame]);
+    onAutoplayBlockedRef.current = onAutoplayBlocked;
+  }, [onError, onFirstFrame, onAutoplayBlocked]);
+  /** tudoTV4 (frente B, 5): guarda de "nenhum byte na recarga" — armado
+      pelo recoverStall do watchdog; o intervalo o vigia (ver abaixo). */
+  const reloadGuardRef = useRef<{ at: number; buffered: number } | null>(null);
+  /** tudoTV4 (frente B, 5): o escalate do transporte, para o watchdog
+      disparar a escalada sem esperar o ciclo inteiro quando a recarga
+      não recebe nenhum byte. */
+  const escalateRef = useRef<(() => void) | null>(null);
   /* tudo20: o watchdog do intervalo roda numa closure antiga, então espelha
      sourceIndex/playable em refs para ele ver a fonte atual. trialRef marca
      que a fonte atual veio do watchdog (troca por trava no meio) — se ela
@@ -300,6 +333,10 @@ export function NativePlayer({
   const [audio, setAudio] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [failed, setFailed] = useState(false);
+  /** tudoTV4 (frente B, 7a): o autoplay foi bloqueado neste título — o
+      botão central de play é o único caminho, e o spinner do filho pode
+      aparecer mesmo sem quadro (o overlay do pai está transparente). */
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [flash, setFlash] = useState<null | "back" | "forward">(null);
   /* tudo53 (GAP 2): aviso transitório curto junto aos controles — ex.:
      "Sem legendas neste vídeo" quando o L/C é apertado sem faixas.
@@ -307,12 +344,10 @@ export function NativePlayer({
      some sozinha, sem nenhum sistema novo de toast. */
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef(0);
-  const [slow, setSlow] = useState(false);
-  /** tudo58 (FALHA 3): o vídeo já tocou alguma vez neste título — depois
-      disso, um rebuffer (seek, recuperação de trava) mostra só o spinner,
-      nunca mais o "Conectando ao Painel…": o rótulo só faz sentido na
-      carga inicial, antes do primeiro quadro. Zera com o título/episódio
-      (efeito de sourceKey, abaixo). */
+  /** tudo58 (FALHA 3): o vídeo já tocou alguma vez neste título — é o
+      que liga o spinner do filho nas recargas no meio do filme (abaixo):
+      antes do 1º play, o overlay do pai é dono da tela e o filho não
+      mostra nada. Zera com o título/episódio (efeito de sourceKey). */
   const [everPlayed, setEverPlayed] = useState(false);
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -367,6 +402,8 @@ export function NativePlayer({
        <video> até o primeiro quadro renderizar. */
     setHasFrame(false);
     setEverPlayed(false);
+    setAutoplayBlocked(false);
+    reloadGuardRef.current = null;
     trialRef.current = null;
     resumeOverride.current = null;
     /* tudo58 (FALHA 3): a última posição conhecida é DO TÍTULO/EPISÓDIO
@@ -399,6 +436,12 @@ export function NativePlayer({
        fonte ou na recuperação de trava no meio do filme). */
     setHasFrame(false);
     if (!video || !source || !url) return;
+    /* tudoTV4 (frente B — convergência): estado terminal — depois de
+       failed, só o "Tentar novamente" (retryAll, que zera o failedRef
+       antes de bumpar a generation) reinicia o transporte. Sem isto,
+       qualquer bump de generation/sourceKey ressuscitava o player
+       depois do erro e o overlay voltava a ciclar estados sem parar. */
+    if (failedRef.current) return;
 
     let hls: import("hls.js").default | null = null;
     let cancelled = false;
@@ -452,12 +495,16 @@ export function NativePlayer({
           setMuted(true);
           void video.play().catch(() => {
             setWaiting(false);
-            /* tudo55 (FALHA 1): autoplay bloqueado mesmo mudo — o vídeo
-               ficou parado no 0:00 esperando o toque. Levanta SÓ a arte
-               do pai (o <img> daqui continua cobrindo o vídeo) para o
-               botão de play do centro aparecer; o 1º quadro continua
-               sendo o gatilho do markFirstFrame quando tocar. */
-            onFirstFrameRef.current?.();
+            /* tudoTV4 (frente B, 7a): autoplay bloqueado mesmo mudo — o
+               vídeo ficou parado no 0:00 esperando o toque. NÃO é 1º
+               quadro: disparar o onFirstFrame aqui derrubava o overlay
+               do pai (e descartava o prefetch) antes de qualquer quadro,
+               e o overlay voltava no próximo retry — era uma das fontes
+               do piscar. O sinal separado só mostra o botão central de
+               play; o 1º quadro continua sendo o gatilho do
+               markFirstFrame quando tocar. */
+            setAutoplayBlocked(true);
+            onAutoplayBlockedRef.current?.();
           });
         });
     };
@@ -507,7 +554,13 @@ export function NativePlayer({
          conexão nova (generation+1), antes de trocar de fonte. O
          resumeOverride acima já guardou a posição; o transporte retoma
          nela (ordem: override → última posição conhecida → startAt). */
-      if (sameSourceRetriesRef.current < 2) {
+      /* tudoTV4 (frente B, 4b): no HLS do painel (VOD) NÃO se gasta
+         orçamento de retry — o painel não serve HLS para VOD (tudo22) e
+         cada recarga ali é 10s de manifesto morto. As recargas vão para
+         o MP4 (acima, antes de trocar de fonte); no HLS, uma só chance
+         e escala direto para a próxima fonte — ou para o erro. Fora do
+         painel (CDN/TMDB), o HLS pode funcionar e o retry continua. */
+      if (sameSourceRetriesRef.current < 2 && !(isPanel && source.type === "hls")) {
         sameSourceRetriesRef.current += 1;
         setGeneration((value) => value + 1);
         return;
@@ -527,6 +580,12 @@ export function NativePlayer({
       onError?.();
     };
 
+    /* tudoTV4 (frente B, 5): o watchdog usa este escalate para a recarga
+       morta (nenhum byte) sem esperar o ciclo inteiro — ver o intervalo
+       abaixo. É reatribuído a cada tentativa; o cleanup do efeito não o
+       zera (o watchdog checa failedRef antes de usar). */
+    escalateRef.current = escalate;
+
     const bootstrap = async () => {
       /* hls.js first whenever it can drive the file: it is the only path that
          gives us a quality menu, audio tracks and clean error reporting. The
@@ -538,10 +597,18 @@ export function NativePlayer({
         video.addEventListener("error", mediaErrorHandler);
         /* tudo51 (K1): 1º timeout do MP4 25s -> 14s — o arquivo morto do
            painel segurava o usuário ~50s (25s MP4 + 25s HLS) antes do
-           erro; agora escala para o HLS bem antes. */
+           erro; agora escala para o HLS bem antes.
+           tudoTV4 (frente B, 4a): na 1ª tentativa de um play FRIO, 30s —
+           o 1º byte lento do painel leva ~30s (stream.php) e o timeout
+           de 14s matava a tentativa antes dele chegar, queimando os
+           retries em recargas que também morriam aos 14s. Só a 1ª
+           tentativa (fonte 0, attempt 0, sem retry ainda) ganha a janela
+           longa; as recargas voltam aos 14s. */
+        const firstColdAttempt =
+          sourceIndex === 0 && attempt === 0 && sameSourceRetriesRef.current === 0;
         stalls.src = window.setTimeout(() => {
           if (video.readyState < 2) escalate();
-        }, 14_000);
+        }, firstColdAttempt ? 30_000 : 14_000);
         video.addEventListener(
           "playing",
           () => {
@@ -771,6 +838,10 @@ export function NativePlayer({
     const onPlaying = () => {
       setWaiting(false);
       setEverPlayed(true);
+      /* tudoTV4 (frente B, 5/7a): tocou — a recarga recebeu bytes (o
+         guarda de nenhum-byte morre) e o bloqueio de autoplay acabou. */
+      reloadGuardRef.current = null;
+      setAutoplayBlocked(false);
       ensureAudioBoost();
       /* tudo55 (FALHA 1): a arte só sai quando o quadro foi apresentado
          (requestVideoFrameCallback dentro do markFirstFrame) — o 'playing'
@@ -824,6 +895,14 @@ export function NativePlayer({
       }
     };
 
+    /* tudoTV4 (frente B, 6c): erro/esvaziamento do elemento derruba o
+       estado de "tocando" — sem isto, o botão ficava preso em "Pausar"
+       com o vídeo morto (o 'pause' nem sempre dispara no erro). O
+       escalate do transporte (efeito acima) continua dono da troca de
+       fonte; aqui só o estado do botão. */
+    const onErrorEl = () => setPlaying(false);
+    const onEmptied = () => setPlaying(false);
+
     video.addEventListener("timeupdate", onTime);
     video.addEventListener("progress", sync);
     video.addEventListener("durationchange", sync);
@@ -834,6 +913,8 @@ export function NativePlayer({
     video.addEventListener("volumechange", onVolume);
     video.addEventListener("ended", onEnded);
     video.addEventListener("seeked", onSeeked);
+    video.addEventListener("error", onErrorEl);
+    video.addEventListener("emptied", onEmptied);
 
     return () => {
       video.removeEventListener("timeupdate", onTime);
@@ -846,6 +927,8 @@ export function NativePlayer({
       video.removeEventListener("volumechange", onVolume);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onErrorEl);
+      video.removeEventListener("emptied", onEmptied);
     };
   }, [onTick, onEnded, markFirstFrame]);
 
@@ -867,16 +950,6 @@ export function NativePlayer({
   useEffect(() => {
     if (hlsRef.current) hlsRef.current.audioTrack = audio;
   }, [audio]);
-
-  /* a first segment should arrive in a second or two; if it does not, say so */
-  useEffect(() => {
-    if (!waiting) {
-      setSlow(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setSlow(true), 4500);
-    return () => window.clearTimeout(timer);
-  }, [waiting, sourceIndex, attempt, generation]);
 
   /* mirror failed into a ref so the stall watchdog (interval) sees it */
   useEffect(() => {
@@ -919,6 +992,16 @@ export function NativePlayer({
        e o filme voltava sozinho. */
     const at = resumePosition();
     if (at !== null) resumeOverride.current = at;
+    /* tudoTV4 (frente B, 5): arma o guarda de nenhum-byte — se a recarga
+       não receber nada em 5s, o watchdog escala sem esperar o ciclo. */
+    const video = videoRef.current;
+    reloadGuardRef.current = {
+      at: Date.now(),
+      buffered:
+        video && video.buffered.length
+          ? video.buffered.end(video.buffered.length - 1)
+          : 0,
+    };
     setGeneration((value) => value + 1);
   }, [resumePosition]);
 
@@ -933,7 +1016,12 @@ export function NativePlayer({
   const switchStallToNext = useCallback(() => {
     const list = playableRef.current;
     const current = list[sourceIndexRef.current];
-    const nextIndex = list.findIndex((_entry, i) => i > sourceIndexRef.current);
+    /* tudoTV4 (frente B, 4b): no painel (VOD), o HLS é morto (tudo22) —
+       a troca por trava NÃO pode pousar nele: pula fontes HLS e, sem
+       outra fonte, devolve false para o chamador recarregar o MP4. */
+    const nextIndex = list.findIndex(
+      (entry, i) => i > sourceIndexRef.current && !(isPanel && entry.type === "hls"),
+    );
     if (!current || nextIndex < 0) return false;
     /* tudo58 (FALHA 3): idem recoverStall — resumePosition, nunca o
        currentTime cru (seek revertido) nem 0. */
@@ -944,18 +1032,22 @@ export function NativePlayer({
     setSourceIndex(nextIndex);
     setGeneration((value) => value + 1);
     return true;
-  }, [resumePosition]);
+  }, [resumePosition, isPanel]);
 
   /**
    * Mid-playback stall watchdog (tudo20, generalizado no tudo21): se
-   * currentTime congela ~8s enquanto o vídeo deveria tocar, a 1ª e a 2ª
+   * currentTime congela ~5s enquanto o vídeo deveria tocar, a 1ª e a 2ª
    * vez recarregam a mesma fonte na última posição (conexão nova — é o
    * que recupera a trava do painel/proxy, tudo57 FALHA 2); na 3ª trava
    * troca para a OUTRA fonte (MP4 travou → HLS; HLS travou → não há
-   * outra, recarrega). Até 4 recuperações automáticas, com 15s de
+   * outra, recarrega). Até 4 recuperações automáticas, com 8s de
    * cooldown entre elas; depois disso, mostra a tela de falha. Antes
    * eram 3 recuperações e a troca para o HLS (morto para VOD) já vinha
    * na 2ª — o filme morria sem nunca tentar o MP4 de novo.
+   * tudoTV4 (frente B, 5): detecção 8s → 5s, cooldown 15s → 8s — a trava
+   * de 27s do Moana 2 em 2:35 passava 2 ciclos inteiros do watchdog
+   * antigo antes de qualquer reação; mais o guarda de nenhum-byte
+   * abaixo, que escala a recarga morta sem esperar o ciclo.
    */
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -967,6 +1059,28 @@ export function NativePlayer({
       }
       const now = Date.now();
       if (now < stallRef.current.cooldownUntil) return;
+      /* tudoTV4 (frente B, 5): guarda de "nenhum byte recebido" durante
+         a recarga — o recoverStall armou reloadGuardRef; se em 5s o
+         elemento continua sem dado (readyState < 2) e o buffer não
+         cresceu além do playhead, a recarga está morta: escala na hora
+         (o escalate recarrega/troca de fonte) sem esperar o ciclo de
+         5s do watchdog. Dispara uma só vez por recarga. */
+      const guard = reloadGuardRef.current;
+      if (guard) {
+        const bufferedEnd = video.buffered.length
+          ? video.buffered.end(video.buffered.length - 1)
+          : 0;
+        if (now - guard.at >= 5_000) {
+          reloadGuardRef.current = null;
+          if (video.readyState < 2 && bufferedEnd <= video.currentTime + 0.5) {
+            escalateRef.current?.();
+            return;
+          }
+        } else if (bufferedEnd > guard.buffered + 0.5) {
+          /* bytes chegaram — a recarga vive, o guarda morre. */
+          reloadGuardRef.current = null;
+        }
+      }
       /* tudo58 (FALHA 3): buscando NÃO é travado — durante um seek o
          currentTime fica parado no alvo enquanto o proxy/painel busca o
          novo trecho, e o watchdog recarregava o transporte no meio da
@@ -999,11 +1113,11 @@ export function NativePlayer({
         stallRef.current.stalledSince = now;
         return;
       }
-      if (now - stallRef.current.stalledSince >= 8_000) {
+      if (now - stallRef.current.stalledSince >= 5_000) {
         if (stallRef.current.recoveries < 4) {
           stallRef.current.recoveries += 1;
           stallRef.current.stalledSince = null;
-          stallRef.current.cooldownUntil = now + 15_000;
+          stallRef.current.cooldownUntil = now + 8_000;
           /* tudo57 (FALHA 2): 3ª trava em diante tenta a OUTRA fonte
              (segmentada, com retry). Antes era a 2ª — e para VOD do
              painel o HLS é morto, então a troca só queimava a chance de
@@ -1086,8 +1200,19 @@ export function NativePlayer({
   const toggle = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
+    /* tudoTV4 (frente B, 6a): com a tela de erro aberta (failed), o botão
+       não alterna nada — igual ao handler de teclado, que já retornava
+       cedo com failed. Sem isto, o play/pause ficava preso em "Pausar"
+       sobre o erro (o video.play() falhava em silêncio e o estado
+       `playing` nunca caía). */
+    if (failedRef.current) return;
     ensureAudioBoost();
-    if (video.paused) void video.play().catch(() => undefined);
+    if (video.paused)
+      void video.play().catch(() => {
+        /* tudoTV4 (frente B, 6b): o play falhou — o botão volta para
+           "Assistir" em vez de ficar preso em "Pausar". */
+        setPlaying(false);
+      });
     else video.pause();
   }, [ensureAudioBoost]);
 
@@ -1320,6 +1445,11 @@ export function NativePlayer({
     nextFired.current = false;
     setFailed(false);
     failedRef.current = false;
+    /* tudoTV4 (frente B): o retry manual é o único caminho que tira o
+       transporte do estado terminal — zera também o bloqueio de autoplay
+       e o guarda de nenhum-byte. */
+    setAutoplayBlocked(false);
+    reloadGuardRef.current = null;
     resumeOverride.current = null;
     sameSourceRetriesRef.current = 0;
     seekTargetRef.current = null;
@@ -1470,20 +1600,23 @@ export function NativePlayer({
         </div>
       )}
 
-      {/* buffering — tudo58 (FALHA 3): o rótulo "Conectando ao Painel…"
-          só aparece na carga inicial (antes do vídeo tocar uma vez).
-          No meio do filme — seek lento, recuperação de trava — é só o
-          spinner: o painel já está conectado, o que falta é o trecho. */}
-      {waiting && !failed && (
+      {/* buffering — tudoTV4 (frente B, 7b — overlay ÚNICO, estado final
+          limpo): o filho NÃO tem mais texto de carregamento — o rótulo
+          "Conectando ao Painel…" foi removido daqui. O único texto de
+          carga do player vive no overlay do pai ("Buscando o stream…" /
+          "Carregando vídeo…", um só <p> que desmonta com o overlay), e
+          por isso os dois textos nunca mais coexistem no DOM com o vídeo
+          tocando (amostra ao vivo 15:40–15:45). O filho mostra só o
+          spinner, e só depois do 1º play (everPlayed — no meio do filme,
+          seek lento ou recarga do watchdog) ou no autoplay bloqueado
+          (overlay do pai transparente ali). Antes do 1º quadro, o
+          overlay do pai é dono da tela: nada do filho aparece. O portão
+          é everPlayed e NÃO hasFrame de propósito: o transporte zera o
+          hasFrame a cada recarga, e com ele o spinner sumiria justo na
+          recarga no meio do filme, com o overlay do pai já fora. */}
+      {waiting && !failed && (everPlayed || autoplayBlocked) && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
-          <div className="flex flex-col items-center gap-3">
-            <span className="h-10 w-10 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
-            {slow && !everPlayed && (
-              <p className="text-[12px] font-medium text-white/60">
-                Conectando ao {playable[sourceIndex]?.label ?? "stream"}…
-              </p>
-            )}
-          </div>
+          <span className="h-10 w-10 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
         </div>
       )}
 
@@ -1587,7 +1720,10 @@ export function NativePlayer({
         </div>
       )}
 
-      {/* chrome */}
+      {/* chrome — tudoTV4 (frente B, 6d): com a tela de erro aberta
+          (failed), a barra some — o overlay de erro já é dono da tela e
+          os controles por baixo dela só confundiam (o "Pausar" preso). */}
+      {!failed && (
       <div
         className={cn(
           "pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/35 to-transparent px-3 pb-3 pt-12 transition-opacity duration-200 focus-within:opacity-100 md:px-5 md:pb-4",
@@ -1635,7 +1771,7 @@ export function NativePlayer({
             <button type="button" onClick={() => seekBy(-10)} aria-label="Voltar 10 segundos" title="Voltar 10 segundos (←)" className="p-1.5 text-white/85 hover:text-white">
               <RewindIcon width={17} height={17} />
             </button>
-            <button type="button" onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} title={playing ? "Pausar (Espaço)" : "Assistir (Espaço)"} className="p-1.5 text-white hover:text-white/80">
+            <button type="button" onClick={toggle} aria-label={playing ? "Pausar" : "Assistir"} title={playing ? "Pausar (Espaço)" : "Assistir (Espaço)"} data-tv-primary="true" className="p-1.5 text-white hover:text-white/80">
               {playing ? <PauseIcon width={19} height={19} /> : <PlayIcon width={19} height={19} />}
             </button>
             <button type="button" onClick={() => seekBy(10)} aria-label="Avançar 10 segundos" title="Avançar 10 segundos (→)" className="p-1.5 text-white/85 hover:text-white">
@@ -1839,6 +1975,7 @@ export function NativePlayer({
           </div>
         </div>
       </div>
+      )}
 
       {/* tudo25: chip "CinePlus Player" + título REMOVIDO — ele ficava no
          mesmo canto superior esquerdo que o pill "Você está assistindo"

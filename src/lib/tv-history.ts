@@ -49,6 +49,16 @@ const GUARD_KEY = "nfTv";
 let layers: TvLayer[] = [];
 let nextId = 1;
 let installed = false;
+/** tudoTV4 (frente B, 1c): contador em módulo das guardas vivas — o
+ * marcador `history.state.nfTv` sozinho confunde: o Next preserva chaves
+ * customizadas no restore (preserveCustomHistoryState), então o marcador
+ * pode sobreviver numa entrada que já NÃO é a guarda. A guarda só é
+ * considerada no topo quando o marcador está lá E o contador diz que há
+ * uma guarda viva (incrementa em cada push real, decrementa quando um
+ * popstate tira a guarda do topo). Se o contador divergir para baixo, o
+ * pior caso é empilhar uma guarda a mais (um Voltar a mais engolido) —
+ * nunca uma fuga da rota. */
+let guardCount = 0;
 /** O provider injeta o `enabled` atual — o listener não pode fechar sobre um valor velho. */
 let enabledGetter: () => boolean = () => false;
 let rearmTimer: number | null = null;
@@ -56,7 +66,9 @@ let rearmTimer: number | null = null;
 function isGuardOnTop(): boolean {
   try {
     const state = window.history.state as Record<string, unknown> | null;
-    return Boolean(state && state[GUARD_KEY]);
+    /* tudoTV4 (1c): marcador E contador — o marcador sozinho pode ser um
+       resto do restore do Next numa entrada que não é a guarda. */
+    return Boolean(state && state[GUARD_KEY]) && guardCount > 0;
   } catch {
     return false;
   }
@@ -67,6 +79,7 @@ function armGuard(): void {
   try {
     if (isGuardOnTop()) return;
     window.history.pushState({ [GUARD_KEY]: true }, "");
+    guardCount += 1;
   } catch {
     /* sem histórico (iframe?): o Voltar segue o comportamento antigo */
   }
@@ -74,6 +87,15 @@ function armGuard(): void {
 
 function onPopState(): void {
   if (!enabledGetter()) return;
+  /* tudoTV4 (1c): o popstate tirou a entrada do topo — se o novo topo
+     não tem o marcador, a entrada comida era a guarda (ou uma entrada
+     real por cima dela, e a guarda já tinha ido antes): o contador cai. */
+  try {
+    const state = window.history.state as Record<string, unknown> | null;
+    if (guardCount > 0 && !(state && state[GUARD_KEY])) guardCount -= 1;
+  } catch {
+    /* ignore */
+  }
   if (layers.length === 0) {
     /* Voltar sem camada aberta: engole — re-arma para o próximo também não fazer nada. */
     armGuard();
@@ -130,6 +152,7 @@ export function tvHistoryInstall(isEnabled: () => boolean): () => void {
 export function tvHistoryUninstall(): void {
   if (!installed) return;
   installed = false;
+  guardCount = 0;
   window.removeEventListener("popstate", onPopState);
   if (rearmTimer !== null) {
     window.clearTimeout(rearmTimer);

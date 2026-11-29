@@ -493,9 +493,16 @@ html.tv-mode .tv-login-card [data-tv-primary] {
    hidratação). Sem número no admin o bloco nem é renderizado. */
 .tv-support-qr { display: none; }
 html.tv-mode .tv-support-qr {
-  position: absolute;
+  /* tudoTV3: era `position: absolute; bottom: 2rem` — ancorado no fim
+     do <main> do login, que na TV é MAIS ALTO que a janela (cartão
+     grande + faixa), então o cartão caía para baixo da dobra e a frase
+     ficava cortada ("...no WhatsApp" só aparecia rolando). Agora é
+     `fixed` (ancorado na JANELA, não na página) e sobe para `bottom:
+     6rem` para passar por cima do botão flutuante de suporte (56 px a
+     20 px da borda — topo a 76 px), sem cobri-lo e sem ser coberto. */
+  position: fixed;
   right: 2rem;
-  bottom: 2rem;
+  bottom: 6rem;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -536,6 +543,17 @@ html.tv-mode .tv-hero p { font-size: 1.15rem; }
 html.tv-mode .tv-hero .font-display { letter-spacing: 0.02em; }
 html.tv-mode .row-shell { padding-top: 1.25rem; padding-bottom: 1.25rem; }
 html.tv-mode .row-shell h2 { font-size: 1.6rem; }
+/* tudoTV4: "Explorar tudo" sempre visível no modo TV — o link nasce com
+   opacity-0 (só o hover revela, e na TV não há hover) e o motor espacial
+   o excluía dos candidatos. Com opacity 1 forçada, o getComputedStyle do
+   motor já o vê visível e ele vira candidato por setas. Fora do modo TV
+   nada muda (o hover revela como hoje). Vale para PanelRow e
+   PanelTop10Row (panel-home) e Row (row.tsx) — o link é o <a> direto do
+   cabeçalho da fileira. */
+html.tv-mode .row-shell > div > a {
+  opacity: 1 !important;
+  visibility: visible !important;
+}
 html.tv-mode .rank-numeral { font-size: 150px; }
 html.tv-mode footer { font-size: 1rem; }
 

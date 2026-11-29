@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import "@fontsource-variable/inter";
 import "@fontsource/anton/400.css";
 import "./globals.css";
@@ -11,6 +11,7 @@ import { BootKiller } from "@/components/boot-killer";
 import { ChunkReload } from "@/components/chunk-reload";
 import { getBootPosters } from "@/lib/boot-posters";
 import { phpMe } from "@/lib/php";
+import { isTvUserAgent } from "@/lib/tv-ua";
 
 export const metadata: Metadata = {
   title: "CinePlus — Assista a séries online, assista a filmes online",
@@ -105,9 +106,52 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     const me = await phpMe(cookieHeader);
     loggedIn = me?.loggedIn === true;
   }
-  const bootPosters = loggedIn ? [] : await getBootPosters();
+  /* tudoTV3: detecção de TV no servidor (ver o comentário do boot
+     abaixo) — user-agent da requisição OU o header que o middleware
+     põe quando a URL traz `?tv=1`. */
+  const headersList = await headers();
+  const isTv =
+    headersList.get("x-nf-tv") === "1" ||
+    isTvUserAgent(headersList.get("user-agent") ?? "");
+  const bootPosters = await (async () => {
+    /* tudoTV3: a abertura animada voltou para o cliente logado NA TV.
+       O tudo58 escondeu o boot do logado (hidden) para matar o
+       preto+logo — e com ele sumiu o efeito que o usuário quer de volta
+       na TV. O servidor detecta a TV de dois jeitos (a MESMA lista de
+       tokens do cliente, em @/lib/tv-ua):
+       - pelo user-agent da requisição (APK de TV, navegador da TV);
+       - pelo header `x-nf-tv` que o middleware põe quando a URL traz
+         `?tv=1` (o layout não recebe searchParams — o middleware é o
+         único lugar do servidor que vê a query).
+       Só com TV detectada o logado ganha as capas e o boot visível.
+       Invariante: na TV o boot SÓ aparece com mural (capas > 0) — sem
+       capas seria o preto+logo do tudo58 de novo; sem mural, o boot
+       fica escondido e o cliente cai direto na Início/login, como hoje.
+       Fora da TV nada muda: logado continua sem boot e sem o custo do
+       getBootPosters, deslogado continua com o mural de sempre. */
+    if (loggedIn) {
+      if (!isTv) return [] as string[];
+      return getBootPosters();
+    }
+    return getBootPosters();
+  })();
+  /* Na TV o boot só nasce visível quando há mural para mostrar; fora
+     da TV, o deslogado vê o boot de sempre e o logado não vê boot. */
+  const showBoot = loggedIn
+    ? isTv && bootPosters.length > 0
+    : !isTv || bootPosters.length > 0;
   return (
-    <html lang="en" style={{ backgroundColor: "#141414", colorScheme: "dark" }}>
+    <html
+      lang="en"
+      /* tudoTV4 (frente B, 2): a classe nasce no servidor — antes ela só
+         chegava pelo toggle do provider após a hidratação, e na carga
+         fria em modo TV o "Baixar aplicativo" ([data-tv-hide]) pintava
+         antes do CSS esconder. A regra `html.tv-mode [data-tv-hide]` já
+         existe no globals.css e passa a valer desde a primeira tinta. O
+         `isTv` aqui é o mesmo do tudoTV3 (header x-nf-tv + UA). */
+      className={isTv ? "tv-mode" : undefined}
+      style={{ backgroundColor: "#141414", colorScheme: "dark" }}
+    >
       <head>
         {/* tudo27 (item 3): listeners de erro de chunk instalados ANTES de
             qualquer chunk carregar. O ChunkReload (tudo25) só registra os
@@ -150,8 +194,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             tudo58 (falha 2): logado, o boot nasce escondido (hidden) — o
             usuário reabrindo /app cai direto na Início com o catálogo, sem
             o splash preto+logo de 1,2 s. Deslogado, o splash com mural
-            continua igual. */}
-        <BootIntro posters={bootPosters} hidden={loggedIn} />
+            continua igual.
+            tudoTV3: na TV o logado volta a ver a abertura animada
+            completa (mural + logo + brilho, ~1,2 s) — ver o `showBoot`
+            acima; sem mural, o boot continua escondido (o preto+logo
+            não volta). */}
+        <BootIntro posters={bootPosters} hidden={!showBoot} />
         <StoreProvider>
           <TvModeProvider>
             <AppShell>{children}</AppShell>
