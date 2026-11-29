@@ -341,8 +341,25 @@ export default function PlanosPage() {
                       Pagar com PicPay
                     </a>
                   ) : null}
+                  {payCode && (
+                    <div className="mt-5 text-left">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/50">
+                        Código copia e cola
+                      </p>
+                      <p className="mt-1.5 break-all rounded-md border border-white/15 bg-black/60 p-3 text-xs leading-relaxed text-white/80">
+                        {payCode}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void copyPix()}
+                        className="mt-3 w-full rounded-md bg-white py-2.5 text-sm font-bold text-black transition hover:bg-white/85"
+                      >
+                        {copied ? "Código copiado!" : "Copiar código Pix"}
+                      </button>
+                    </div>
+                  )}
                   <p className="mt-3 text-sm text-white/60">
-                    Escaneie o QR com o app PicPay ou toque no botão. O plano libera sozinho assim que você pagar — não precisa avisar ninguém.
+                    Escaneie o QR com o app PicPay, copie o código Pix ou toque no botão. O plano libera sozinho assim que você pagar — não precisa avisar ninguém.
                   </p>
                   <p className="mt-4 flex items-center justify-center gap-2 text-xs text-white/45">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
