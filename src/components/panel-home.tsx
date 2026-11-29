@@ -356,6 +356,9 @@ export function PanelPosterCard({
      nota em nenhuma fonte, o card fica sem ★ (nunca inventada). */
   const rating = entry.rating ?? meta?.rating;
   const year = entry.year ?? meta?.year;
+  /* tudoTV2: sinopse e arte que o herói focado lê — só dados que o cartão
+     já tem (painel ou TMDB resolvido); sem dado, o atributo some. */
+  const synopsis = entry.overview ?? meta?.overview;
   const initial = (displayName.trim()[0] ?? "?").toUpperCase();
   /* capa morta no servidor de imagens: mostra o fallback na hora, sem
      esperar o erro de rede segurar a fileira */
@@ -575,6 +578,17 @@ export function PanelPosterCard({
            foco por Tab/teclado não abre nada. */
         tabIndex={0}
         data-tv-card
+        /* tudoTV2: atributos que o motor de foco lê para alimentar o herói
+           focado — todos de dados que o cartão já tem; sem dado, o React
+           omite o atributo (nunca inventa sinopse/nota/duração). */
+        data-tv-title={displayName}
+        data-tv-synopsis={synopsis}
+        data-tv-rating={rating ? rating.toFixed(1) : undefined}
+        data-tv-year={year}
+        data-tv-duration={meta?.runtime}
+        data-tv-backdrop={previewBg}
+        data-tv-key={entry.key}
+        data-tv-kind={entry.kind}
         onFocus={onCardFocus}
         onBlur={onCardBlur}
         onPointerEnter={scheduleOpen}
@@ -986,6 +1000,30 @@ function PanelContinueRow() {
 
 const HERO_ROTATE_MS = 15000;
 
+/** Detalhe do `tv:focus-title` que o motor de foco dispara quando o foco
+ * pousa num cartão (tudoTV2) — os mesmos atributos data-tv-* do cartão. */
+type TvFocusDetail = {
+  key?: string;
+  title?: string;
+  synopsis?: string;
+  rating?: number | string;
+  year?: number | string;
+  duration?: number | string;
+  backdrop?: string;
+  kind?: string;
+};
+
+/** Minutos -> "45 min" / "1h 25min" (só mostra quando há duração real). */
+function formatDurationMinutes(min?: number): string | undefined {
+  if (!min || min <= 0) return undefined;
+  if (min >= 60) {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return m > 0 ? `${h}h ${String(m).padStart(2, "0")}min` : `${h}h`;
+  }
+  return `${min} min`;
+}
+
 /** Herói rotativo com os filmes do painel (nunca TMDB).
  *
  * Prioridade: filmes da categoria "Lancamentos" do painel (as entradas já
@@ -997,9 +1035,42 @@ const HERO_ROTATE_MS = 15000;
  */
 function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
   const router = useRouter();
+  const { openPanel } = useStore();
+  /* tudoTV2: herói do título focado — ouve o `tv:focus-title` do motor
+     de foco e mostra o último título focado no lugar do herói rotativo;
+     sem foco ainda, o herói normal. O botão Assistir abre o detalhe com
+     o mesmo handler do cartão (openPanel). */
+  const [focusedTitle, setFocusedTitle] = useState<TvFocusDetail | null>(null);
+  useEffect(() => {
+    const onFocusTitle = (event: Event) => {
+      const detail = (event as CustomEvent<TvFocusDetail>).detail;
+      if (!detail || typeof detail !== "object" || !detail.title) return;
+      setFocusedTitle(detail);
+    };
+    window.addEventListener("tv:focus-title", onFocusTitle);
+    return () => window.removeEventListener("tv:focus-title", onFocusTitle);
+  }, []);
+  /* tudoTV2: valores derivados do título focado — junto dos outros hooks,
+     para nunca ficarem depois de um return condicional (o `if (!active)
+     return null` abaixo). A nota só vale quando é número finito (nunca
+     inventada); a duração vem em minutos do cartão. */
+  const focusedRating = focusedTitle ? Number(focusedTitle.rating) : NaN;
+  const focusedYear = focusedTitle
+    ? typeof focusedTitle.year === "number"
+      ? focusedTitle.year
+      : Number(focusedTitle.year) || undefined
+    : undefined;
+  const focusedDuration =
+    focusedTitle && focusedTitle.duration ? Number(focusedTitle.duration) : undefined;
   /* tudo24: sem filtrar por arte do painel — um título sem capa no painel
      pode ter backdrop no TMDB. O filtro de mortos vive no `slides`. */
   const candidates = useMemo(() => entries, [entries]);
+  /* tudoTV2: a entrada do título focado no catálogo (para o Assistir
+     abrir o detalhe dela) — depois de `candidates`, nunca antes. */
+  const focusedEntry = useMemo(
+    () => (focusedTitle?.key ? candidates.find((e) => e.key === focusedTitle.key) : undefined),
+    [focusedTitle, candidates],
+  );
   const [dead, setDead] = useState<ReadonlySet<string>>(new Set());
   // Pré-carrega os cartazes dos 12 primeiros candidatos e tira da lista os
   // que não carregam — sem travar a inicial: o primeiro slide aparece na
@@ -1089,8 +1160,87 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
   const displayGenres =
     activeMeta && activeMeta.genres.length > 0 ? activeMeta.genres : heroGenres(active);
 
+  if (focusedTitle?.title) {
+    const focusedBg =
+      focusedTitle.backdrop ??
+      artUrl(focusedEntry?.backdrop ?? focusedEntry?.poster);
+    const openFocusedDetail = () => {
+      const entry: CatalogueEntry =
+        focusedEntry ??
+        ({
+          key: focusedTitle.key ?? `tv-${focusedTitle.title}`,
+          tmdbId: 0,
+          kind: focusedTitle.kind === "series" ? "series" : "movie",
+          name: focusedTitle.title ?? "",
+          year: focusedYear,
+          genres: [],
+          backdrop: focusedTitle.backdrop,
+          overview: focusedTitle.synopsis,
+        } satisfies CatalogueEntry);
+      openPanel(entry);
+    };
+    return (
+      <section className="tv-hero tv-hero-focused relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
+        {focusedBg && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={`focused-bg-${focusedTitle.key ?? focusedTitle.title}`}
+            src={focusedBg}
+            alt=""
+            fetchPriority="high"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
+        <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
+        <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
+          <div key={`focused-copy-${focusedTitle.key ?? focusedTitle.title}`} className="max-w-[640px]">
+            <div className="mb-2 md:mb-3">
+              <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+                {focusedTitle.kind === "series" ? "Série" : "Filme"}
+              </span>
+            </div>
+            <h1 className="font-display line-clamp-2 text-[clamp(1.55rem,5vw,4.25rem)] leading-[0.92] tracking-[0.01em] text-white drop-shadow-[0_6px_30px_rgba(0,0,0,0.7)]">
+              {focusedTitle.title}
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-white/85 md:mt-4">
+              {Number.isFinite(focusedRating) ? (
+                <span className="flex items-center gap-1 font-semibold text-white">
+                  <span className="text-[#ffc107]">★</span>
+                  {focusedRating.toFixed(1)}
+                </span>
+              ) : null}
+              {focusedYear ? <span>{focusedYear}</span> : null}
+              {formatDurationMinutes(focusedDuration) ? (
+                <span>{formatDurationMinutes(focusedDuration)}</span>
+              ) : null}
+            </div>
+            {focusedTitle.synopsis ? (
+              <p className="mt-3 max-w-[520px] text-[13.5px] leading-relaxed text-white/85 [text-shadow:0_2px_10px_rgba(0,0,0,0.8)] md:mt-4 md:text-[15px]">
+                {focusedTitle.synopsis}
+              </p>
+            ) : null}
+            <div className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
+              <button
+                type="button"
+                onClick={openFocusedDetail}
+                className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
+              >
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
+                  <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                </span>
+                Assistir Agora
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section className="relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
+    <section className="tv-hero relative h-[80svh] min-h-[540px] w-full overflow-hidden md:h-[88svh] md:min-h-[600px]">
       {bg && (
         // eslint-disable-next-line @next/next/no-img-element
         <img

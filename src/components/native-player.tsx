@@ -13,6 +13,7 @@ import {
   VolumeIcon,
 } from "@/components/icons";
 import { cn } from "@/lib/cn";
+import { tvHistoryPushLayer, tvHistoryRemoveLayer } from "@/lib/tv-history";
 import { decideSurfaceTap } from "@/lib/surface-tap";
 import { ReportBrokenButton, type ReportBrokenInfo } from "@/components/report-broken-button";
 
@@ -1175,6 +1176,17 @@ export function NativePlayer({
     };
   }, [menuRef]);
 
+  /* tudoTV2: o menu do player nativo (fonte/legendas/velocidade/áudio)
+     é uma camada do Voltar — o Back fecha o menu antes de sair do
+     player (menu → player → detalhe). Só no modo TV (classe tv-mode);
+     fora dele, nada muda. Fechar por UI/Escape só tira da pilha. */
+  useEffect(() => {
+    if (!document.documentElement.classList.contains("tv-mode")) return;
+    if (menu) tvHistoryPushLayer("native-menu", "menu", () => setMenu(null));
+    else tvHistoryRemoveLayer("native-menu");
+    return () => tvHistoryRemoveLayer("native-menu");
+  }, [menu]);
+
   /** tudo52 (NodeX: L ou C): liga/desliga a legenda — alterna entre a
    * primeira faixa disponível e Off.
    * tudo53 (GAP 2): sem faixa, o botão continua visível (desabilitado) e
@@ -1217,6 +1229,27 @@ export function NativePlayer({
         return;
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      /* tudoTV2: OK (Enter) do controle remoto = play/pause no player.
+         Só no modo TV: fora dele, o Enter no desktop não muda nada.
+         Com o foco num botão de controle, a ativação nativa vence (o
+         Enter já clica o botão sozinho — nada aqui, sem duplicar); com o
+         foco na área do vídeo/body, o Enter alterna play/pause (o Espaço
+         já fazia isso; o OK não fazia nada). O overlay aberto (sheet/
+         menu) já retornou lá em cima — aqui o player é dono do Enter. */
+      if (
+        event.key.toLowerCase() === "enter" &&
+        document.documentElement.classList.contains("tv-mode")
+      ) {
+        if (
+          target &&
+          (target.closest("button, a, input, select, textarea, [role='button']") ||
+            target.closest("[data-tv-card]"))
+        )
+          return;
+        event.preventDefault();
+        toggle();
+        return;
+      }
       switch (event.key.toLowerCase()) {
         case " ":
         case "k":
@@ -1248,14 +1281,19 @@ export function NativePlayer({
         case "c":
           toggleCaptions();
           break;
+        /* tudoTV2: passo de volume 0,1 → 0,4 por toque (escala 0–4, ou
+           seja, 10% por toque na escala 0–100): 0,1 era 2,5% por toque
+           e subir o volume do 0 ao máximo levava 40 toques. O slider de
+           ponteiro continua com o passo fino (0,05); só as teclas ↑/↓
+           mudam. */
         case "arrowup":
           event.preventDefault();
-          setVolume((v) => Math.min(4, Math.round((v + 0.1) * 100) / 100));
+          setVolume((v) => Math.min(4, Math.round((v + 0.4) * 100) / 100));
           poke();
           break;
         case "arrowdown":
           event.preventDefault();
-          setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100));
+          setVolume((v) => Math.max(0, Math.round((v - 0.4) * 100) / 100));
           poke();
           break;
         /* tudo52: o Escape NÃO vive mais aqui — o Player (pai) é o dono

@@ -18,7 +18,9 @@ import { panelPlayUrl } from "@/components/panel-home";
 import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
 import { useTmdbMeta } from "@/lib/tmdb-client";
-import { findPanelEquivalent } from "@/lib/panel";
+import { findPanelEquivalent, fetchPanelInfo } from "@/lib/panel";
+import { useTvModeEnabled } from "@/lib/tv-mode";
+import { tvHistoryPushLayer, tvHistoryRemoveLayer } from "@/lib/tv-history";
 import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { artUrl } from "@/lib/img";
@@ -111,6 +113,18 @@ function ModalBody({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  /* tudoTV2: o modal é uma camada do Voltar — o Back (popstate) fecha o
+     modal em vez de navegar; fechar por UI/Escape só tira a camada da
+     pilha (a guarda fica no topo). O Escape continua fechando direto. */
+  const tvEnabled = useTvModeEnabled();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!tvEnabled) return;
+    tvHistoryPushLayer("modal-tmdb", "modal", () => onCloseRef.current());
+    return () => tvHistoryRemoveLayer("modal-tmdb");
+  }, [tvEnabled]);
 
   const current = seasons.find((s) => s.number === season) ?? seasons[0];
 
@@ -490,6 +504,32 @@ function PanelModalBody({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  /* tudoTV2: idem ModalBody — o modal do painel também é camada do Voltar. */
+  const tvEnabled = useTvModeEnabled();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!tvEnabled) return;
+    tvHistoryPushLayer("modal-panel", "modal", () => onCloseRef.current());
+    return () => tvHistoryRemoveLayer("modal-panel");
+  }, [tvEnabled]);
+
+  /* tudoTV2 (rapidez — lista de episódios): o get_series_info é o
+     gargalo (o painel Xtream devolve a árvore inteira de temporadas e
+     episódios e demora segundos; o Player só mostra os episódios quando
+     o fetchPanelInfo dele resolve). Aquece o cache do servidor (10 min,
+     compartilhado com /api/panel/info e /api/stream) NA ABERTURA do
+     modal — enquanto o usuário lê a sinopse, a busca já roda; quando ele
+     toca em "Assistir Agora", o Player lê do cache em vez de pagar a
+     viagem de novo. Fire-and-forget: sem ele, nada muda. */
+  useEffect(() => {
+    if (entry.kind !== "series" || entry.panel?.type !== "series") return;
+    const id = entry.panel?.id;
+    if (typeof id !== "number") return;
+    void fetchPanelInfo("series", id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.key]);
 
   const play = () => {
     if (navigating) return;

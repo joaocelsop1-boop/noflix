@@ -1,32 +1,48 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import {
   isTvUserAgent,
+  readTvFlag,
+  TV_FOCUS_TITLE_EVENT,
   TvModeContext,
   writeStoredMode,
   TV_MODE_STORAGE_KEY,
+  type TvFocusTitleDetail,
   type TvMode,
 } from "@/lib/tv-mode";
+import { tvHistoryInstall } from "@/lib/tv-history";
 
 /**
- * tudoTV (núcleo do modo TV): provider + navegação espacial por setas.
+ * tudoTV2 (motor do modo TV): provider + navegação espacial + foco que
+ * nunca se perde + Enter que sempre ativa + Voltar por histórico.
  *
- * - Calcula o modo no mount (override do localStorage vence; senão UA)
- *   e aplica/remove a classe `tv-mode` em <html>. Fora do modo TV,
- *   nada aqui faz efeito: sem classe, sem listener de setas.
- * - `TvSpatialNav` não renderiza nada: só instala o listener de setas
- *   enquanto o modo TV está ativo.
+ * - Calcula o modo no mount (?tv=1/0 vence e persiste; depois a
+ *   preferência do localStorage; senão o user-agent) e aplica/remove a
+ *   classe `tv-mode` em <html>. Fora do modo TV, nada aqui faz efeito:
+ *   sem classe, sem listener, sem histórico.
+ * - `TvSpatialNav` não renderiza nada: só instala os listeners enquanto
+ *   o modo TV está ativo.
  *
  * Contratos com os outros builders (atributos data-*):
  * - `data-tv-scope`: região que prende a navegação (modal de detalhe /
- *   player). Havendo mais de um, vale o ÚLTIMO na ordem do documento.
- * - `data-tv-player`: presente no DOM = o player é dono das setas
- *   (±10s/volume no native-player). A navegação espacial NÃO intercepta.
+ *   player / sheet). Havendo mais de um, vale o ÚLTIMO na ordem do
+ *   documento. Abrir um escopo move o foco para dentro dele; fechar
+ *   restaura o foco no elemento que o abriu.
+ * - `data-tv-player`: presente no DOM = o player é dono das setas E do
+ *   Enter (±10s/volume/play-pause no native-player). A navegação
+ *   espacial NÃO intercepta.
+ * - `data-tv-player-overlay`: sheet/menu aberto por cima do player — o
+ *   native-player devolve as teclas para a navegação espacial.
  * - `data-tv-card`: cartão do catálogo — o CSS do modo TV dá o zoom de
- *   foco (scale 1.08) nele.
+ *   foco nele; ao pousar o foco, dispara `tv:focus-title` com os dados
+ *   dos atributos data-* do cartão (o herói do visual ouve o evento).
  * - `data-tv-primary`: alvo do foco inicial quando o modo TV ativa e
  *   nada está focado (ex.: botão "Assistir Agora" / primeiro card).
+ * - `data-tv-no-focus`: opt-out — o elemento (e os filhos) nunca entra
+ *   nos candidatos do modo TV (ex.: indicador sem ação visível).
+ * - `data-tv-preview`: prévia do cartão (o blur do cartão não a fecha).
  */
 
 const CANDIDATE_SELECTOR =
@@ -40,18 +56,60 @@ function rectOf(el: Element): Rect | null {
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
 }
 
+/**
+ * O foco NUNCA pode parar num elemento sem ação visível (foi o Enter
+ * que "não fez nada" no teste ao vivo). Excluídos dos candidatos:
+ * - sliders (`input[type=range]` do volume e `div[role=slider]` da
+ *   busca): o Enter não faz nada neles — as setas já são nativas ali e
+ *   o volume/avanço vive nas teclas ↑/↓ e ←/→ com o vídeo focado;
+ * - `[data-tv-no-focus]`: opt-out explícito de outros builders;
+ * - dentro de `.opacity-0` ou com `style.opacity = 0` no ancestral
+ *   (o chrome do player some com opacity quando esconde — os botões
+ *   continuam no DOM com retângulo, mas não são visíveis nem
+ *   acionáveis; o `focus-within:opacity-100` do chrome os revela de
+ *   novo quando o foco já está neles, então só a ENTRADA por setas é
+ *   bloqueada);
+ * - dentro de `#nf-boot` (splash), `aria-hidden`, `[inert]` ou com
+ *   `visibility: hidden` / `display: none`.
+ * As "bolinhas" do herói NÃO estão aqui: são botões reais (HeroThumb no
+ * panel-home, botões no billboard) com onClick que troca o slide — têm
+ * ação. O único caso sem efeito visível é clicar na miniatura do slide
+ * já ativo (nada muda porque já se está nele).
+ */
+function isActionableCandidate(el: Element): boolean {
+  if (el.matches('input[type="range"], [role="slider"]')) return false;
+  if (el.closest("[data-tv-no-focus]")) return false;
+  if (el.closest(".opacity-0")) return false;
+  if (el.closest("#nf-boot")) return false;
+  if (el.closest('[aria-hidden="true"]')) return false;
+  if (el.closest("[inert]")) return false;
+  // Ancestral com opacity 0 inline (animação de entrada do framer-motion).
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (p.style.opacity === "0" || p.style.visibility === "hidden") return false;
+  }
+  if ((el as HTMLElement).offsetParent === null && getComputedStyle(el).position !== "fixed") return false;
+  const style = getComputedStyle(el);
+  if (style.visibility === "hidden" || style.display === "none" || style.opacity === "0") return false;
+  return rectOf(el) !== null;
+}
+
 function collectCandidates(scope: Element | Document): Element[] {
   const scopeRoot = scope === document ? document : scope;
   const nodes = Array.from(scopeRoot.querySelectorAll(CANDIDATE_SELECTOR));
-  return nodes.filter((el) => {
-    if (el.closest("#nf-boot")) return false;
-    if (el.closest('[aria-hidden="true"]')) return false;
-    if (el.closest("[inert]")) return false;
-    if ((el as HTMLElement).offsetParent === null && getComputedStyle(el).position !== "fixed") return false;
-    const style = getComputedStyle(el);
-    if (style.visibility === "hidden" || style.display === "none") return false;
-    return rectOf(el) !== null;
-  });
+  return nodes.filter(isActionableCandidate);
+}
+
+/** Último [data-tv-scope] no documento (modal / sheet / detalhe) ou o documento. */
+function currentScope(): Element | Document {
+  const scopes = Array.from(document.querySelectorAll("[data-tv-scope]"));
+  return scopes.length > 0 ? scopes[scopes.length - 1] : document;
+}
+
+function isStillFocusable(el: HTMLElement): boolean {
+  if (!el.isConnected) return false;
+  if ((el as HTMLButtonElement).disabled) return false;
+  if (!isActionableCandidate(el)) return false;
+  return true;
 }
 
 function pickNext(current: Rect, candidates: Element[], dir: "left" | "right" | "up" | "down"): Element | null {
@@ -90,30 +148,220 @@ function pickNext(current: Rect, candidates: Element[], dir: "left" | "right" | 
   return best;
 }
 
-function TvSpatialNav({ enabled }: { enabled: boolean }) {
-  const didInitialFocus = useRef(false);
+function readCardDetail(card: Element): TvFocusTitleDetail {
+  const d = (card as HTMLElement).dataset;
+  const rating = d.rating !== undefined && d.rating !== "" ? Number(d.rating) : undefined;
+  const year = d.year !== undefined && d.year !== "" ? Number(d.year) : undefined;
+  return {
+    key: d.key || undefined,
+    title: d.title || undefined,
+    synopsis: d.synopsis || undefined,
+    rating: rating !== undefined && Number.isFinite(rating) ? rating : undefined,
+    year: year !== undefined && Number.isFinite(year) ? year : undefined,
+    duration: d.duration || undefined,
+    backdrop: d.backdrop || undefined,
+    kind: d.kind || undefined,
+    panelKey: d.panelKey || undefined,
+  };
+}
 
-  // Foco inicial: uma vez por carregamento, quando o modo TV ativa e
-  // nada está focado (body/nulo) — [data-tv-primary] ou 1º candidato.
-  // Nunca rouba o foco de um input; pequeno atraso pós-hidratação.
+function TvSpatialNav({ enabled }: { enabled: boolean }) {
+  const pathname = usePathname();
+  /** Último elemento focado que ainda existe — para onde o foco volta. */
+  const lastKnownRef = useRef<HTMLElement | null>(null);
+  /** Escopos conhecidos → elemento que estava focado quando cada um abriu. */
+  const knownScopesRef = useRef(new Set<Element>());
+  const openerByScopeRef = useRef(new Map<Element, Element | null>());
+  /** Último cartão que emitiu `tv:focus-title` (não repete o evento). */
+  const lastCardRef = useRef<Element | null>(null);
+
+  const emitFocusTitle = useCallback((el: Element) => {
+    const card = el.closest("[data-tv-card]");
+    if (!card || lastCardRef.current === card) return;
+    lastCardRef.current = card;
+    window.dispatchEvent(
+      new CustomEvent<TvFocusTitleDetail>(TV_FOCUS_TITLE_EVENT, { detail: readCardDetail(card) }),
+    );
+  }, []);
+
+  const focusElement = useCallback(
+    (el: HTMLElement | null | undefined): boolean => {
+      if (!el) return false;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      lastKnownRef.current = el;
+      emitFocusTitle(el);
+      return true;
+    },
+    [emitFocusTitle],
+  );
+
+  /**
+   * Foco que nunca se perde: se o foco está num alvo válido, fica;
+   * se caiu no body / sumiu (elemento desmontado, fileira recarregada),
+   * volta para o último conhecido, para o [data-tv-primary] do escopo
+   * atual ou para o 1º candidato visível. Nunca cai em elemento
+   * invisível, desabilitado ou dentro de #nf-boot.
+   */
+  const ensureFocus = useCallback(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && isStillFocusable(active)) {
+      lastKnownRef.current = active;
+      return;
+    }
+    const last = lastKnownRef.current;
+    if (last && last.isConnected && isStillFocusable(last)) {
+      focusElement(last);
+      return;
+    }
+    const scope = currentScope();
+    const primary =
+      scope === document
+        ? (document.querySelector("[data-tv-primary]") as HTMLElement | null)
+        : (scope.querySelector("[data-tv-primary]") as HTMLElement | null);
+    if (primary && isStillFocusable(primary)) {
+      focusElement(primary);
+      return;
+    }
+    const first = collectCandidates(scope)[0] as HTMLElement | undefined;
+    if (first) focusElement(first);
+  }, [focusElement]);
+
+  // Foco inicial em TODA tela (login, home, busca, detalhe, player,
+  // sheets): no mount do modo TV e a cada troca de rota, com um pequeno
+  // atraso pós-hidratação / pós-chegada das fileiras. Nunca rouba o
+  // foco de um input (o ensureFocus só age com o foco no body/perdido).
   useEffect(() => {
-    if (!enabled || didInitialFocus.current) return;
-    const t = window.setTimeout(() => {
-      didInitialFocus.current = true;
-      const active = document.activeElement as HTMLElement | null;
-      if (active && active !== document.body) return;
-      const target =
-        (document.querySelector("[data-tv-primary]") as HTMLElement | null) ??
-        (collectCandidates(document)[0] as HTMLElement | undefined);
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }, 350);
-    return () => window.clearTimeout(t);
-  }, [enabled]);
+    if (!enabled) return;
+    const t1 = window.setTimeout(ensureFocus, 120);
+    const t2 = window.setTimeout(ensureFocus, 450);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [enabled, pathname, ensureFocus]);
+
+  // Observa o DOM: fileiras chegando (carregamento assíncrono), modal/
+  // sheet abrindo e fechando. Ao abrir um escopo, o foco vai para
+  // dentro dele ([data-tv-primary] ou 1º candidato); ao fechar,
+  // RESTAURA o foco no elemento que o abriu (guardado na abertura) ou
+  // no 1º candidato. Se o foco estiver perdido, refoca.
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: number | null = null;
+    const onMutations = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const scopesNow = new Set(Array.from(document.querySelectorAll("[data-tv-scope]")));
+        for (const scope of scopesNow) {
+          if (knownScopesRef.current.has(scope)) continue;
+          knownScopesRef.current.add(scope);
+          const opener = document.activeElement as Element | null;
+          openerByScopeRef.current.set(
+            scope,
+            opener && !scope.contains(opener) ? opener : null,
+          );
+          const primary = scope.querySelector("[data-tv-primary]") as HTMLElement | null;
+          const target =
+            primary && isStillFocusable(primary)
+              ? primary
+              : (collectCandidates(scope)[0] as HTMLElement | undefined);
+          if (target) focusElement(target);
+        }
+        for (const scope of Array.from(knownScopesRef.current)) {
+          if (scopesNow.has(scope)) continue;
+          knownScopesRef.current.delete(scope);
+          const opener = openerByScopeRef.current.get(scope);
+          openerByScopeRef.current.delete(scope);
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || active === document.body || !active.isConnected || scope.contains(active)) {
+            const openerEl = opener as HTMLElement | null;
+            if (openerEl && openerEl.isConnected && isStillFocusable(openerEl)) {
+              focusElement(openerEl);
+            } else {
+              ensureFocus();
+            }
+          }
+        }
+        ensureFocus();
+      }, 120);
+    };
+    const observer = new MutationObserver(onMutations);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (timer !== null) window.clearTimeout(timer);
+      knownScopesRef.current.clear();
+      openerByScopeRef.current.clear();
+    };
+  }, [enabled, ensureFocus, focusElement]);
+
+  // focusin: atualiza o último conhecido e emite o evento do cartão.
+  // focusout para o vazio (elemento desmontado): refoca com atraso.
+  useEffect(() => {
+    if (!enabled) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (!el || el === document.body) return;
+      if (isStillFocusable(el)) lastKnownRef.current = el;
+      emitFocusTitle(el);
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget) return;
+      window.setTimeout(ensureFocus, 120);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, [enabled, emitFocusTitle, ensureFocus]);
 
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // Evento já tratado por outro handler.
+      if (event.defaultPrevented) return;
+      if (event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      // Digitando: as teclas pertencem ao campo.
+      const isTyping =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping) return;
+
+      // OK / ENTER (o DPAD_CENTER do controle chega como Enter): ativa o
+      // elemento focado em TODAS as telas — principalmente "Assistir
+      // Agora" e episódios. O player é dono do Enter (play/pause) e o
+      // native-player resolve lá; aqui nunca se duplica.
+      if (event.key === "Enter") {
+        // Player tocando sem overlay: o Enter é play/pause (native-player).
+        if (document.querySelector("[data-tv-player]")) return;
+        const active = document.activeElement as HTMLElement | null;
+        // Sliders (volume/busca): o Enter não é deles — o native-player decide.
+        if (active && active.matches('input[type="range"], [role="slider"]')) return;
+        // Foco no body/perdido: o Enter foca o primeiro candidato em vez
+        // de não fazer nada.
+        if (!active || active === document.body) {
+          event.preventDefault();
+          ensureFocus();
+          return;
+        }
+        // Botão/link/input nativo: a ativação nativa já acontece sozinha
+        // no Enter — NÃO sintetize (dispararia duas vezes).
+        if (active.matches("button, a, input, select, textarea")) return;
+        // Div focável (ex.: [data-tv-card] em div): o Enter nativo não
+        // faz nada nela — sintetiza o clique.
+        event.preventDefault();
+        active.click();
+        return;
+      }
+
       const dir =
         event.key === "ArrowLeft"
           ? "left"
@@ -124,32 +372,23 @@ function TvSpatialNav({ enabled }: { enabled: boolean }) {
               : event.key === "ArrowDown"
                 ? "down"
                 : null;
-      // Só setas; Enter/Espaço ficam com o comportamento nativo (ativam
-      // botão/link focado) e Escape não é tratado aqui (modal fecha
+      // Só setas e Enter; Escape não é tratado aqui (modal fecha
       // sozinho; o player é dono do Escape; na home não há volta).
       if (!dir) return;
-      // Evento já tratado por outro handler.
-      if (event.defaultPrevented) return;
-      if (event.isComposing) return;
-      const target = event.target as HTMLElement | null;
-      // Digitando: as setas pertencem ao campo.
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       // Player aberto: ele é dono das setas (±10s/volume) — nunca duplique.
       if (document.querySelector("[data-tv-player]")) return;
 
-      // Escopo: último [data-tv-scope] no documento (modal / player).
-      const scopes = Array.from(document.querySelectorAll("[data-tv-scope]"));
-      const scope = scopes.length > 0 ? scopes[scopes.length - 1] : document;
+      // Escopo: último [data-tv-scope] no documento (modal / sheet / detalhe).
+      const scope = currentScope();
       const candidates = collectCandidates(scope);
       if (candidates.length === 0) return;
 
       const active = document.activeElement as HTMLElement | null;
-      // Sem foco atual: foca o primeiro candidato da direção.
-      if (!active || active === document.body) {
+      // Sem foco atual: foca o primeiro candidato.
+      if (!active || active === document.body || !isStillFocusable(active)) {
         const first = candidates[0] as HTMLElement;
         event.preventDefault();
-        first.focus({ preventScroll: true });
-        first.scrollIntoView({ block: "nearest", inline: "nearest" });
+        focusElement(first);
         return;
       }
       const current = rectOf(active);
@@ -157,12 +396,11 @@ function TvSpatialNav({ enabled }: { enabled: boolean }) {
       const next = pickNext(current, candidates, dir);
       if (!next) return;
       event.preventDefault();
-      (next as HTMLElement).focus({ preventScroll: true });
-      (next as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest" });
+      focusElement(next as HTMLElement);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [enabled]);
+  }, [enabled, ensureFocus, focusElement]);
 
   return null;
 }
@@ -170,9 +408,19 @@ function TvSpatialNav({ enabled }: { enabled: boolean }) {
 export function TvModeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<TvMode>("auto");
   const [enabled, setEnabled] = useState(false);
+  const enabledRef = useRef(false);
+  enabledRef.current = enabled;
 
-  // Mount: lê a preferência e resolve (override vence; senão UA).
+  // Mount: flag de URL vence e persiste; depois a preferência do
+  // localStorage; sem ela, a detecção por user-agent.
   useEffect(() => {
+    const flag = readTvFlag();
+    if (flag === "on" || flag === "off") {
+      writeStoredMode(flag);
+      setModeState(flag);
+      setEnabled(flag === "on");
+      return;
+    }
     let stored: TvMode = "auto";
     try {
       const raw = window.localStorage.getItem(TV_MODE_STORAGE_KEY);
@@ -197,6 +445,15 @@ export function TvModeProvider({ children }: { children: ReactNode }) {
     return () => {
       document.documentElement.classList.remove("tv-mode");
     };
+  }, [enabled]);
+
+  // Pilha de Voltar do modo TV: instala com o modo ativo (a guarda já
+  // nasce armada) e desinstala ao desligar. Fora do modo TV, o Voltar
+  // segue o comportamento antigo (guarda do player do tudo54).
+  useEffect(() => {
+    if (!enabled) return;
+    const uninstall = tvHistoryInstall(() => enabledRef.current);
+    return uninstall;
   }, [enabled]);
 
   const value = useMemo(() => ({ enabled, mode, setMode }), [enabled, mode, setMode]);

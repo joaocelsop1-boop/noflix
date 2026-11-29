@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -48,6 +48,8 @@ import type { TmdbCastMember } from "@/lib/tmdb-types";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { fetchPanelMe, fetchPanelInfo } from "@/lib/panel";
 import { consumeStreamPrefetch, discardPrefetchMedia } from "@/lib/stream-prefetch";
+import { TvModeContext } from "@/lib/tv-mode";
+import { tvHistoryPushLayer, tvHistoryRemoveLayer } from "@/lib/tv-history";
 import type { Season, Title } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -221,6 +223,13 @@ export function Player({
   cast?: TmdbCastMember[];
 }) {
   const router = useRouter();
+  /* tudoTV2: no modo TV, o Voltar é dono do tv-history (pilha de
+     camadas) — a guarda própria do tudo54 é desligada para os dois
+     popstates não agirem juntos. Sem provider, segue desligado. */
+  const tvCtx = useContext(TvModeContext);
+  const tvEnabled = tvCtx?.enabled ?? false;
+  const tvEnabledRef = useRef(tvEnabled);
+  tvEnabledRef.current = tvEnabled;
   const { setProgress, progress, toast, settings, updateSettings, openTitle, openPanel } = useStore();
   const audio: AudioTrack = settings.animeAudio ?? "sub";
 
@@ -562,6 +571,32 @@ export function Player({
      mais só dentro do menu "Painel": ele abre sozinho ao abrir a série e tem
      botão próprio e claro no topo do player. */
   const [episodesOpen, setEpisodesOpen] = useState(false);
+  /* tudoTV2: sheet de episódios e menu de opções como camadas do Voltar
+     — o Back fecha o sheet/menu antes de sair do player (episódios →
+     player → detalhe → sair da rota). Fechar por UI/Escape só tira a
+     camada da pilha; o popstate fecha pela mesma função. As setas andam
+     entre os botões de episódio porque o sheet e o menu têm
+     data-tv-scope (o episódio é um botão real — o Enter ativa nativo). */
+  useEffect(() => {
+    if (!tvEnabled) return;
+    if (episodesOpen) tvHistoryPushLayer("episodes", "episodes", () => setEpisodesOpen(false));
+    else tvHistoryRemoveLayer("episodes");
+  }, [episodesOpen, tvEnabled]);
+  useEffect(() => {
+    if (!tvEnabled) return;
+    if (menu) tvHistoryPushLayer("player-menu", "menu", () => setMenu(false));
+    else tvHistoryRemoveLayer("player-menu");
+  }, [menu, tvEnabled]);
+  /* tudoTV2: ao desmontar o Player, nenhuma camada dele pode ficar na
+     pilha (navegação para outro título, saída da rota). */
+  useEffect(() => {
+    return () => {
+      tvHistoryRemoveLayer("player");
+      tvHistoryRemoveLayer("detail");
+      tvHistoryRemoveLayer("episodes");
+      tvHistoryRemoveLayer("player-menu");
+    };
+  }, []);
   /* tudo23: abas da visão de detalhe (Episódios / Saiba mais) e "Ler mais" da sinopse */
   const [detailTab, setDetailTab] = useState<"episodios" | "saiba">("episodios");
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
@@ -1279,6 +1314,24 @@ export function Player({
   }, []);
 
   useEffect(() => {
+    if (tvEnabled) {
+      /* tudoTV2: no modo TV, o tv-history é dono do Voltar — as camadas
+         "player" / "detail" substituem a guarda do tudo54 (sem ela, os
+         dois popstates agiriam juntos no mesmo Voltar). O close do
+         "detail" sai da rota (o mesmo leaveRoute do 2º Voltar antigo),
+         com o setTimeout(0) para não disparar a travessia dentro do
+         despacho do popstate. */
+      if (picked) {
+        tvHistoryRemoveLayer("detail");
+        tvHistoryPushLayer("player", "player", () => setPicked(false));
+      } else {
+        tvHistoryRemoveLayer("player");
+        tvHistoryPushLayer("detail", "detail", () => {
+          window.setTimeout(() => leaveRoute(), 0);
+        });
+      }
+      return;
+    }
     if (picked) {
       /* tocando: garante a guarda do player — reaproveita a do detalhe
          quando ela já está no topo (clicar "Assistir Agora" de novo não
@@ -1290,10 +1343,13 @@ export function Player({
        só vira guarda do detalhe, sem tocar no histórico. O próximo Voltar
        sai da rota pelo handler abaixo. */
     if (guardModeRef.current === "player") guardModeRef.current = "detail";
-  }, [picked, armGuard]);
+  }, [picked, armGuard, tvEnabled, leaveRoute]);
 
   useEffect(() => {
     const onPopState = () => {
+      /* tudoTV2: no modo TV, o tv-history é dono do Voltar — este
+         handler não age (a guarda do tudo54 nem é armada lá em cima). */
+      if (tvEnabledRef.current) return;
       /* a travessia TROCOU de rota — a guarda já não existe (o goTo a
          substituiu com replaceState, ou o usuário voltou de outro
          título): o Player está desmontando, nada a fazer. */
@@ -1352,8 +1408,9 @@ export function Player({
            — se ela era a guarda do player, a guarda sumiu sem o ref saber
            e o próximo Voltar sairia da rota com o vídeo tocando. Re-arma
            a guarda (só empilha se o marcador sumiu; na escolha do episódio
-           no detalhe, o efeito de [picked] já cuida ao liberar o play). */
-        if (pickedRef.current) armGuard("player");
+           no detalhe, o efeito de [picked] já cuida ao liberar o play).
+           tudoTV2: no modo TV, o tv-history é dono — sem guarda própria. */
+        if (pickedRef.current && !tvEnabledRef.current) armGuard("player");
       }
     },
     [title.slug, title.tmdbId, title.name, title.panel?.id, isPanelTitle, armGuard],
@@ -2331,6 +2388,7 @@ export function Player({
               exit={{ opacity: 0, y: -6, scale: 0.98 }}
               transition={{ duration: 0.14 }}
               data-tv-player-overlay="true"
+              data-tv-scope="true"
               className="pointer-events-auto absolute right-3 top-16 z-40 max-h-[76vh] w-[286px] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0f1220]/[0.98] p-1.5 shadow-2xl backdrop-blur-xl md:right-5"
             >
               <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">
@@ -2762,6 +2820,7 @@ export function Player({
             role="dialog"
             aria-label="Episódios"
             data-tv-player-overlay="true"
+            data-tv-scope="true"
             className="absolute inset-x-0 bottom-0 z-50 flex max-h-[46vh] w-full flex-col overflow-hidden rounded-t-2xl border border-t border-white/10 bg-[#141414] shadow-[0_-12px_48px_rgba(0,0,0,0.6)] md:max-h-[52vh]"
           >
             <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-white/25" />

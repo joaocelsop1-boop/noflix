@@ -8,6 +8,8 @@ import { fetchPanelMe, panelLogin, panelRegister } from "@/lib/panel";
 import { apiUrl, appUrl } from "@/lib/paths";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
+import { usePanelMe } from "@/lib/use-panel-me";
+import QRCode from "qrcode";
 
 type Mode = "login" | "register";
 
@@ -19,6 +21,12 @@ const SHOWCASE_LIMIT = 24;
 
 /** Quantos resultados a busca por "moana" pode trazer (só os exatos viram capa). */
 const MOANA_SEARCH_LIMIT = 50;
+
+/** tudo58 (QR suporte TV): mensagem pré-preenchida do QR / link de ajuda —
+ * vai como ?text= no wa.me. O número NUNCA é fixo aqui: vem de
+ * me.support.whatsapp em tempo de execução (mesma fonte do botão
+ * "Suporte" — admin, aba Servidor Sigma, seção Suporte). */
+const SUPPORT_HELP_MESSAGE = "Olá, preciso de ajuda com o CinePlus na TV";
 
 /** Título limpo normalizado ("Moana 2 4K" / "MOANA 2 (Cinema)" → "moana 2"). */
 function normCleanTitle(name: string): string {
@@ -125,6 +133,39 @@ export default function LoginPage() {
      voltar vazia, `posters` fica [] e a página continua exatamente como
      antes — o login nunca depende do catálogo. */
   const [posters, setPosters] = useState<ShowcasePoster[]>([]);
+
+  /* tudo58 (QR suporte TV): contato do admin via /api/panel/me — o MESMO
+     caminho de navbar/footer (usePanelMe + me.support). Só WhatsApp:
+     sem número, não há QR (fail-closed, igual ao botão "Suporte").
+     O número é usado exatamente como supportUrl usa (só trim, sem
+     reformatar) — nunca há número fixo, fallback ou padrão aqui. */
+  const { me } = usePanelMe();
+  const waNumber = (me?.support?.whatsapp ?? "").trim();
+  const waHelpUrl = waNumber
+    ? `https://wa.me/${waNumber}?text=${encodeURIComponent(SUPPORT_HELP_MESSAGE)}`
+    : null;
+  const [supportQr, setSupportQr] = useState<string | null>(null);
+
+  /* QR gerado no cliente com o encoder local `qrcode` (já em
+     package.json, o mesmo da tela de planos) — nada de serviço externo.
+     Só existe quando há número; sem ele, nada é gerado nem renderizado. */
+  useEffect(() => {
+    if (!waHelpUrl) {
+      setSupportQr(null);
+      return;
+    }
+    let alive = true;
+    void QRCode.toDataURL(waHelpUrl, { errorCorrectionLevel: "M", margin: 1, width: 256 })
+      .then((url) => {
+        if (alive) setSupportQr(url);
+      })
+      .catch(() => {
+        if (alive) setSupportQr(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [waHelpUrl]);
 
   /* destino após entrar: /planos com o plano do site de vendas, ou a Início */
   const afterAuth = () => {
@@ -236,19 +277,23 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#07080f] px-4 py-10">
+    <main className="tv-login relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#07080f] px-4 py-10">
       {/* tudo54 (parte 3): mural de capas REAIS atrás do login — os
           mesmos filmes do catálogo (TMDB via /api/catalogue). Só renderiza
           quando há capas; sem elas, o fundo escuro de sempre. */}
       {posters.length > 0 && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
           <div className="grid h-full w-full grid-cols-4 gap-1 opacity-40 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
-            {posters.slice(0, 20).map((entry) => (
+            {posters.slice(0, 20).map((entry, i) => (
               <img
                 key={`wall-${entry.key}`}
                 src={artUrl(entry.poster)}
                 alt=""
-                loading="lazy"
+                /* tudoTV2: as 8 primeiras capas do mural carregam ansiosas
+                   (antes TODAS eram lazy — o mural da entrada só completava
+                   segundos depois da primeira tinta, na TV ~6 s). */
+                loading={i < 8 ? "eager" : "lazy"}
+                fetchPriority={i < 8 ? "high" : "auto"}
                 className="h-full w-full object-cover"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
@@ -275,7 +320,7 @@ export default function LoginPage() {
       {posters.length > 0 && (
         <section
           aria-label="Filmes em destaque na CinePlus"
-          className="mt-6 w-full max-w-md"
+          className="tv-login-strip mt-6 w-full max-w-md"
         >
           <p className="mb-2 text-center text-[11px] font-semibold uppercase tracking-[0.24em] text-white/50">
             Em destaque na CinePlus
@@ -305,7 +350,10 @@ export default function LoginPage() {
       {/* tudo49: cartão responsivo — w-full + max-w-md com o px-4 do main
           como respiro lateral, para nunca ser cortado em 390px; padding
           menor no celular estreito. */}
-      <div className="mt-8 w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-5 shadow-2xl sm:p-6 md:p-8">
+      <div
+        data-tv-scope
+        className="tv-login-card mt-8 w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-5 shadow-2xl sm:p-6 md:p-8"
+      >
         {planFromSite && (
           <div className="mb-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-4 py-3 text-center text-[14px] leading-relaxed text-white/90">
             Plano escolhido: <b>{planFromSite}</b>
@@ -430,6 +478,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={busy}
+            data-tv-primary
             className="w-full rounded-lg btn-neon py-4 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60 md:py-[18px] md:text-lg"
           >
             {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir →" : "Criar conta e assistir →"}
@@ -462,6 +511,25 @@ export default function LoginPage() {
         </p>
       </div>
       </div>
+      {/* tudo58 (QR suporte TV): cartão pequeno no canto, SÓ no modo TV
+          (a classe .tv-support-qr é display:none fora de html.tv-mode —
+          o gating é por CSS, então vale mesmo antes da hidratação).
+          QR discreto (~148 px) + texto exato ao lado; sem número no
+          admin, o bloco inteiro some (fail-closed). */}
+      {waHelpUrl && supportQr && (
+        <aside aria-label="Ajuda e suporte" className="tv-support-qr">
+          <span className="tv-support-qr-tile">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={supportQr}
+              alt="QR code para falar com o suporte no WhatsApp"
+              width={148}
+              height={148}
+            />
+          </span>
+          <p>Precisa de ajuda? Aponte a câmera e fale com o suporte no WhatsApp</p>
+        </aside>
+      )}
     </main>
   );
 }

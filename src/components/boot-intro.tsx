@@ -84,13 +84,24 @@ export function BootIntro({ posters = [], hidden = false }: { posters?: string[]
                 key={`${i}-${src}`}
                 src={src}
                 alt=""
-                loading={i < 8 ? "eager" : "lazy"}
-                fetchPriority={i < 8 ? "high" : "auto"}
+                /* tudoTV2: o mural é a PRIMEIRA tinta da TV — as 12 capas
+                   carregam ansiosas com prioridade alta. Antes só as 8
+                   primeiras eram eager e o resto lazy: na TV o mural só
+                   completava aos ~6 s (as lazy esperavam a primeira tinta
+                   e a prioridade baixa). São 12 imagens pequenas (w342
+                   via proxy) — o custo de deixar todas eager é menor que
+                   o mural pela metade na entrada. */
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
               />
             ))}
           </span>
         )}
         <span className="nf-boot-glow" />
+        {/* tudoTV2: brilho que só existe no modo TV (ver globals.css) —
+            o logo ganha um reflexo vermelho que atravessa a tela. */}
+        <span className="nf-boot-tv-shine" aria-hidden="true" />
         <span className="nf-boot-bars">
           <i />
           <i />

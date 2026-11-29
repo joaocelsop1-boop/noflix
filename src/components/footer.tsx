@@ -97,6 +97,7 @@ export function Footer() {
             <a
               href={appUrl("/cineplus.apk")}
               download
+              data-tv-hide
               className="flex items-center gap-2 rounded-full bg-[#e50914] px-5 py-2.5 text-[13px] font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.4)] transition hover:bg-[#f6121f]"
             >
               Baixar aplicativo

@@ -41,6 +41,15 @@ export function Navbar() {
      `me` não volta. */
   const showLoginButton = !meLoading && !panelUser;
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
+  /* tudo58 (QR suporte TV): link de ajuda SÓ com o WhatsApp do admin
+     (mesma fonte do QR do login — me.support.whatsapp, só trim, sem
+     reformatar). Sem número, não há entrada no menu (fail-closed).
+     O ?text= é o mesmo do QR, para o cliente já chegar com a mensagem
+     pronta. Nunca há número fixo, fallback ou padrão aqui. */
+  const waNumber = (me?.support?.whatsapp ?? "").trim();
+  const waHelpUrl = waNumber
+    ? `https://wa.me/${waNumber}?text=${encodeURIComponent("Olá, preciso de ajuda com o CinePlus na TV")}`
+    : null;
   const [scrolled, setScrolled] = useState(false);
   const [menu, setMenu] = useState<null | "profile" | "bell" | "mobile">(null);
   /** novidades do painel (sino): os 3 primeiros filmes do servidor */
@@ -66,6 +75,24 @@ export function Navbar() {
   useEffect(() => {
     setMenu(null);
   }, [pathname]);
+
+  /* tudoTV2: Escape fecha qualquer menu/dropdown aberto (conta, sino,
+     hambúrguer) — antes o menu da conta só fechava clicando fora ou
+     navegando. O motor de TV dispara `tv:close-menus` no Back do controle
+     (o Back do Android TV não é tecla Escape); ouvir os dois fecha o menu
+     nos dois gestos. Não muda o resto do comportamento do menu. */
+  useEffect(() => {
+    const closeMenus = () => setMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMenus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("tv:close-menus", closeMenus);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("tv:close-menus", closeMenus);
+    };
+  }, []);
 
   /* sino: busca as novidades no catálogo DO PAINEL quando aberto — antes
      mostrava 3 títulos fixos do catálogo curado (TMDB). */
@@ -98,6 +125,9 @@ export function Navbar() {
   return (
     <header
       ref={shellRef}
+      /* tudoTV2: marca qual menu está aberto (o motor lê para saber que
+         há menu aberto antes de navegar/voltar); ausente = nenhum aberto. */
+      data-tv-menu-open={menu ?? undefined}
       className={cn(
         "fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,box-shadow] duration-500",
         scrolled
@@ -123,7 +153,7 @@ export function Navbar() {
 
         <Wordmark className="text-[22px] md:text-[26px]" />
 
-        <ul className="hidden items-center gap-5 text-[13.5px] xl:gap-6 lg:flex">
+        <ul data-tv-nav className="hidden items-center gap-5 text-[13.5px] xl:gap-6 lg:flex">
           {links.map((link) => {
             const active =
               link.href === appUrl("/")
@@ -133,8 +163,9 @@ export function Navbar() {
               <li key={link.href}>
                 <Link
                   href={link.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
-                    "focus-brand whitespace-nowrap transition-colors duration-200",
+                    "tv-nav-link focus-brand whitespace-nowrap transition-colors duration-200",
                     active ? "font-semibold text-white" : "text-[#e5e5e5]/85 hover:text-white",
                   )}
                 >
@@ -172,6 +203,7 @@ export function Navbar() {
           <a
             href={appUrl("/cineplus.apk")}
             download
+            data-tv-hide
             className="hidden shrink-0 items-center gap-1.5 rounded-full bg-white px-3 py-2 text-[12px] font-bold whitespace-nowrap text-black transition hover:bg-white/85 md:flex"
           >
             <DownloadIcon width={15} height={15} />
@@ -214,6 +246,7 @@ export function Navbar() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
+                  data-tv-menu-open
                   className="absolute right-0 top-12 w-[320px] overflow-hidden rounded-md border border-white/15 bg-[#191919]/98 py-2 shadow-2xl backdrop-blur-xl"
                 >
                   <p className="px-4 pb-2 text-xs uppercase tracking-[0.18em] text-white/40">
@@ -304,6 +337,7 @@ export function Navbar() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
+                  data-tv-menu-open
                   className="absolute right-0 top-12 w-[240px] overflow-hidden rounded-md border border-white/15 bg-[#191919]/98 shadow-2xl backdrop-blur-xl"
                 >
                   {/* conta do painel: nome + plano + validade + sair */}
@@ -440,6 +474,7 @@ export function Navbar() {
                     <a
                       href={appUrl("/cineplus.apk")}
                       download
+                      data-tv-hide
                       onClick={() => setMenu(null)}
                       className="block px-4 py-2 text-white/90 transition hover:underline"
                     >
@@ -454,6 +489,22 @@ export function Navbar() {
                         className="block px-4 py-2 text-white/90 transition hover:underline"
                       >
                         Suporte
+                      </a>
+                    )}
+                    {/* tudo58 (QR suporte TV): "Ajuda / Suporte" SÓ no
+                        modo TV (tvEnabled) e só com número no admin —
+                        abre o mesmo wa.me do QR no navegador do sistema.
+                        Elemento focável normal (<a>): alcançável pelas
+                        setas do controle como qualquer item do menu. */}
+                    {tvEnabled && waHelpUrl && (
+                      <a
+                        href={waHelpUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setMenu(null)}
+                        className="block px-4 py-2 text-white/90 transition hover:underline"
+                      >
+                        Ajuda / Suporte
                       </a>
                     )}
                   </div>
@@ -474,6 +525,7 @@ export function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18 }}
+            data-tv-menu-open
             className="border-t border-white/10 bg-[#0f1220]/98 px-4 pb-4 pt-2 shadow-2xl backdrop-blur-xl lg:hidden"
           >
             {/* tudo56: "Entrar" no menu do hambúrguer (mobile) — no menu
@@ -512,6 +564,7 @@ export function Navbar() {
             <a
               href={appUrl("/cineplus.apk")}
               download
+              data-tv-hide
               onClick={() => setMenu(null)}
               className="mt-1 flex items-center gap-2 rounded-md bg-white px-3 py-2.5 text-[14px] font-bold text-black transition hover:bg-white/85"
             >
