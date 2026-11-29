@@ -18,16 +18,26 @@
  */
 
 const SCRIPT = `(function(){
-  /* tudo49: kill() consulta o DOM de novo a cada chamada e usa el.remove()
-     (nunca lança quando o nó já saiu do DOM). Antes, o removeChild com a
-     referência guardada no closure lançava "Failed to execute 'removeChild'
-     on 'Node'" quando a hidratação do React já tinha tirado o #nf-boot —
-     o erro estourava na tela de login ("Recuperando automaticamente"). */
+  /* tudo50: kill() ESCONDE o #nf-boot com uma classe — NUNCA o remove do
+     DOM. O #nf-boot é um nó que o React renderizou e possui; tirá-lo por
+     fora (removeChild no tudo48, el.remove() no tudo49) quebra a
+     hidratação do React 19: na visita seguinte o script tira o nó
+     durante o parse e o React, ao hidratar, não o encontra — o
+     canHydrateInstance pula o <script> e "rouba" o primeiro div do app
+     como se fosse o boot, a reconciliação dos filhos estoura em
+     mismatch e a recuperação tenta remover um nó que já saiu do DOM —
+     é o "Failed to execute 'removeChild' on 'Node'" que aparecia no
+     login (o tudo49 trocou removeChild por remove(), mas remover por
+     fora é o problema, não a API usada). Esconder com classe mantém o
+     nó no DOM e o React hidrata normal; a animação CSS já termina em
+     visibility:hidden, a classe é só o corte definitivo. A classe
+     sobrevive à hidratação: o div não tem prop className, então o
+     React não toca no atributo class. */
   function kill(){
     try {
       var el = document.getElementById('nf-boot');
-      if (el) el.remove();
-    } catch (e) { /* remove() não lança; o classList abaixo sempre roda */ }
+      if (el) el.classList.add('nf-boot-gone');
+    } catch (e) { /* o classList abaixo sempre roda */ }
     document.documentElement.classList.add('nf-ready');
   }
   try {

@@ -18,16 +18,17 @@ import { useEffect } from "react";
 export function BootKiller() {
   useEffect(() => {
     const t = window.setTimeout(() => {
-      /* tudo49: el.remove() em vez de parentNode.removeChild — o removeChild
-         lançava "Failed to execute 'removeChild' on 'Node'" quando o script
-         inline do BootIntro (ou a hidratação) já tinha tirado o #nf-boot
-         do DOM, e o erro estourava na tela de login. remove() num nó
-         destacado é no-op e nunca lança; a consulta é feita na hora, sem
-         guardar referência velha. */
+      /* tudo50: ESCONDER com classe, nunca remover — ver boot-intro.tsx.
+         Tirar o #nf-boot do DOM por fora quebra a hidratação do React 19
+         (o nó é do React; removido, o próximo carregamento hidrata com o
+         nó faltando e a recuperação estoura o "Failed to execute
+         'removeChild' on 'Node'" no login). A classe .nf-boot-gone
+         (display:none) some com o splash do mesmo jeito, e o nó continua
+         no DOM para o React hidratar em paz. */
       try {
-        document.getElementById("nf-boot")?.remove();
+        document.getElementById("nf-boot")?.classList.add("nf-boot-gone");
       } catch {
-        /* ignore — a remoção é best-effort, o CSS some com o splash sozinho */
+        /* ignore — esconder é best-effort, o CSS some com o splash sozinho */
       }
       document.documentElement.classList.add("nf-ready");
     }, 2100);

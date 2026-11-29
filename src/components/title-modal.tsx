@@ -35,6 +35,17 @@ export function TitleModal() {
   const { activeSlug, openTitle, activePanel, openPanel } = useStore();
   const title = activeSlug ? getTitle(activeSlug) : undefined;
 
+  /* tudo50: modal "fail-visible" — backdrop e cartão nascem em opacity 1
+     (antes nasciam em 0 e só o animate levava a 1). Se a animação de
+     entrada do framer-motion não rodar (montagem no meio da recuperação
+     de uma hidratação quebrada, por ex.), o modal ficava INVISÍVEL mas
+     presente: o backdrop fixed inset-0 z-80 comia todos os cliques da
+     Início e nada parecia acontecer — era a home logada sem interação
+     nenhuma. Nascendo visível, no pior caso o modal aparece sem o fade
+     de entrada (o fade de saída continua); nunca mais fica invisível
+     comendo clique. Mesma regra do backdrop do herói (billboard.tsx) e
+     do princípio do globals.css ("nunca deixar algo invisível por
+     depender de JS"). */
   return (
     <AnimatePresence>
       {title && <ModalBody key={title.slug} title={title} onClose={() => openTitle(null)} />}
@@ -87,7 +98,7 @@ function ModalBody({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
@@ -98,7 +109,7 @@ function ModalBody({
       aria-label={title.name}
     >
       <motion.div
-        initial={{ opacity: 0, y: 34, scale: 0.96 }}
+        initial={{ opacity: 1, y: 34, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 20, scale: 0.97 }}
         transition={{ type: "spring", stiffness: 260, damping: 28 }}
@@ -388,7 +399,7 @@ function PanelModalBody({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
@@ -399,7 +410,7 @@ function PanelModalBody({
       aria-label={displayName}
     >
       <motion.div
-        initial={{ opacity: 0, y: 34, scale: 0.96 }}
+        initial={{ opacity: 1, y: 34, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 20, scale: 0.97 }}
         transition={{ type: "spring", stiffness: 260, damping: 28 }}

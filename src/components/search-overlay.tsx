@@ -198,7 +198,11 @@ export function SearchOverlay() {
     <AnimatePresence>
       {searchOpen && (
         <motion.div
-          initial={{ opacity: 0 }}
+          /* tudo50: nasce em opacity 1 (fail-visible, ver title-modal.tsx)
+             — se a animação de entrada não rodar, a busca invisível mas
+             presente (fixed inset-0 z-70) comeria todos os cliques da
+             página. Nascendo visível, no pior caso ela aparece sem fade. */
+          initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
