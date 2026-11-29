@@ -974,7 +974,12 @@ switch ($action) {
         } elseif ($gw === 'infinity') {
             $res = infinitypay_create_pix($settings, (float)$plan['price'], $desc, $orderId);
         } elseif ($gw === 'pagbank') {
-            $res = pagbank_create_pix($settings, (float)$plan['price'], $user, $document, $desc, $extRef);
+            // Camuflagem: no extrato do cliente não pode aparecer que é app
+            // de filmes — a descrição enviada ao PagBank é genérica (só o
+            // plano, sem "CinePlus" nem "filme"). O nome do recebedor que
+            // aparece no extrato é o nome da conta PagBank (definido na
+            // conta, não na API).
+            $res = pagbank_create_pix($settings, (float)$plan['price'], $user, $document, 'Assinatura ' . $plan['name'], $extRef);
         } else { // asaas
             $res = asaas_create_pix(($settings['asaas_api_key'] ?? ''), !empty($settings['asaas_sandbox']), (float)$plan['price'], $user['email'], (string)($user['name'] ?? ''), $desc, $extRef);
         }
