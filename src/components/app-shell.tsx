@@ -12,6 +12,7 @@ import { SessionWatchdog } from "@/components/session-watchdog";
 import { useStore } from "@/components/store";
 import { ChatIcon, CloseIcon } from "@/components/icons";
 import { supportOptions } from "@/lib/support";
+import { SupportQr } from "@/components/support-qr";
 import { isSupportFloatHidden } from "@/lib/support-float";
 import { usePanelMe } from "@/lib/use-panel-me";
 
@@ -65,6 +66,10 @@ function SupportFloat() {
           <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40">
             Falar com o suporte
           </p>
+          {/* tudoQR: o MESMO QR do login, agora dentro do app — o cliente
+              aponta a câmera sem sair do app. Só WhatsApp e só com número
+              no admin (fail-closed); os links continuam abaixo. */}
+          <SupportQr whatsapp={me?.support?.whatsapp} />
           {options.map((opt) => (
             <a
               key={opt.kind}

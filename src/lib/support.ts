@@ -48,3 +48,24 @@ export function supportOptions(
   }
   return options;
 }
+
+/**
+ * tudoQR (QR dentro do app): mensagem pré-preenchida do QR / link de
+ * ajuda — vai como ?text= no wa.me. Antes vivia só no login
+ * (src/app/login/page.tsx); agora é compartilhada: o QR do login e o QR
+ * do menu de suporte dentro do app são o MESMO link. O número NUNCA é
+ * fixo aqui: vem de me.support.whatsapp em tempo de execução (admin,
+ * aba Servidor Sigma, seção Suporte).
+ */
+export const SUPPORT_HELP_MESSAGE = "Olá, preciso de ajuda com o CinePlus na TV";
+
+/**
+ * tudoQR: URL do QR / link de ajuda do suporte — a MESMA do login.
+ * Sem número, devolve null (fail-closed, igual ao botão "Suporte").
+ */
+export function waHelpUrlFor(whatsapp?: string | null): string | null {
+  const wa = (whatsapp ?? "").trim();
+  return wa
+    ? `https://wa.me/${wa}?text=${encodeURIComponent(SUPPORT_HELP_MESSAGE)}`
+    : null;
+}

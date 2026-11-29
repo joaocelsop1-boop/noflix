@@ -9,6 +9,7 @@ import { apiUrl, appUrl } from "@/lib/paths";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
 import { usePanelMe } from "@/lib/use-panel-me";
+import { waHelpUrlFor } from "@/lib/support";
 import QRCode from "qrcode";
 
 type Mode = "login" | "register";
@@ -21,12 +22,6 @@ const SHOWCASE_LIMIT = 24;
 
 /** Quantos resultados a busca por "moana" pode trazer (só os exatos viram capa). */
 const MOANA_SEARCH_LIMIT = 50;
-
-/** tudo58 (QR suporte TV): mensagem pré-preenchida do QR / link de ajuda —
- * vai como ?text= no wa.me. O número NUNCA é fixo aqui: vem de
- * me.support.whatsapp em tempo de execução (mesma fonte do botão
- * "Suporte" — admin, aba Servidor Sigma, seção Suporte). */
-const SUPPORT_HELP_MESSAGE = "Olá, preciso de ajuda com o CinePlus na TV";
 
 /** Título limpo normalizado ("Moana 2 4K" / "MOANA 2 (Cinema)" → "moana 2"). */
 function normCleanTitle(name: string): string {
@@ -141,9 +136,9 @@ export default function LoginPage() {
      reformatar) — nunca há número fixo, fallback ou padrão aqui. */
   const { me } = usePanelMe();
   const waNumber = (me?.support?.whatsapp ?? "").trim();
-  const waHelpUrl = waNumber
-    ? `https://wa.me/${waNumber}?text=${encodeURIComponent(SUPPORT_HELP_MESSAGE)}`
-    : null;
+  /* tudoQR: a URL do QR agora vem do helper compartilhado em
+     @/lib/support (a MESMA que o QR do menu dentro do app usa). */
+  const waHelpUrl = waHelpUrlFor(waNumber);
   const [supportQr, setSupportQr] = useState<string | null>(null);
 
   /* QR gerado no cliente com o encoder local `qrcode` (já em
