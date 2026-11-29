@@ -34,6 +34,30 @@
  *   https://webplayer.storestreaming.shop/proxy-painel.php
  * Depois, no admin do NOFLIX (Configurações / Painel), preencha o campo
  * "Proxy do painel (opcional)" com essa URL e salve.
+ *
+ * tudo55 (CDN NA FRENTE DO PROXY):
+ * - Cache-Control por tipo (ver proxy_cache_control() abaixo): segmentos
+ *   .ts são imutáveis e podem ficar 1 ano no edge; playlists .m3u8 nunca
+ *   podem ficar paradas (no-cache); .mp4 e outros vídeos têm cache
+ *   público de 1 dia; JSON da API (player_api.php) não é cacheado
+ *   (no-store); resposta de erro (>= 400) nunca é cacheada (no-store).
+ *   O proxy continua sem repassar Cache-Control do painel (o painel não
+ *   manda nenhum e o HEADERFUNCTION só deixa passar Content-Type/Length/
+ *   Range/Accept-Ranges): o cabeçalho é decidido aqui, pelo caminho.
+ * - Cloudflare na frente do cPanel: quando o proxy laranja está ligado,
+ *   quem bate no cPanel é um IP da Cloudflare e o REMOTE_ADDR deixa de
+ *   ser o da Oracle — sem ajuste, TUDO daria 403. O check abaixo aceita
+ *   o IP real via CF-Connecting-IP SOMENTE quando a conexão veio de um
+ *   IP da Cloudflare (lista oficial em cloudflare.com/ips, conferida em
+ *   29/11/2026); X-Forwarded-For genérico continua ignorado e qualquer
+ *   IP que não seja a Oracle (direta ou via Cloudflare) continua 403.
+ *   ATENÇÃO: as faixas da Cloudflare mudam raramente — conferir em
+ *   https://www.cloudflare.com/ips-v4 e /ips-v6 de tempos em tempos; uma
+ *   faixa nova fora desta lista dá 403 (falha fechada) até ser incluída.
+ * - O CDN só fica ativo de verdade quando o DNS do subdomínio webplayer
+ *   apontar para a Cloudflare com o proxy laranja ligado (passo manual,
+ *   no painel Cloudflare que detém storestreaming.shop — ver relatório
+ *   do tudo55). Até lá, estes cabeçalhos já valem para o navegador.
  */
 
 // ---- configuração (edite aqui se precisar) ----
@@ -44,9 +68,76 @@
 $PANEL_BASE = 'http://nvix.site:80';   // painel Xtream (sem barra no fim)
 $ALLOWED_IP = '129.146.127.7';            // IP público da Oracle (onde roda o NOFLIX)
 
+// ---- faixas oficiais da Cloudflare (cloudflare.com/ips, conferidas em
+// 29/11/2026) — SÓ servem para reconhecer a conexão como vinda da
+// Cloudflare; nunca liberam ninguém por si sós. Conferir de tempos em
+// tempos em https://www.cloudflare.com/ips-v4 e /ips-v6: a Cloudflare
+// adiciona faixas raramente e uma faixa nova fora desta lista dá 403
+// (falha fechada) até ser incluída aqui.
+$CLOUDFLARE_IPV4 = [
+    '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22',
+    '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+    '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22',
+    '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+    '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+];
+$CLOUDFLARE_IPV6 = [
+    '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32',
+    '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29',
+    '2c0f:f248::/32',
+];
+
+// $ip dentro de $cidr? Vale para IPv4 e IPv6 (o IP e o CIDR têm que ser
+// da mesma família; família diferente devolve false).
+function ip_in_cidr($ip, $cidr) {
+    $parts = explode('/', $cidr, 2);
+    if (count($parts) !== 2) return false;
+    list($net, $bits) = $parts;
+    $bits = (int)$bits;
+    $ipBin = @inet_pton($ip);
+    $netBin = @inet_pton($net);
+    if ($ipBin === false || $netBin === false) return false;
+    if (strlen($ipBin) !== strlen($netBin)) return false;
+    $bytes = strlen($ipBin);
+    if ($bits < 0 || $bits > $bytes * 8) return false;
+    $fullBytes = (int)($bits / 8);
+    $remBits = $bits % 8;
+    if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($netBin, 0, $fullBytes)) return false;
+    if ($remBits > 0) {
+        $mask = (0xFF << (8 - $remBits)) & 0xFF;
+        if ((ord($ipBin[$fullBytes]) & $mask) !== (ord($netBin[$fullBytes]) & $mask)) return false;
+    }
+    return true;
+}
+
+// A conexão veio de um IP da Cloudflare?
+function is_cloudflare_ip($ip, $v4, $v6) {
+    $list = (strpos($ip, ':') !== false) ? $v6 : $v4;
+    foreach ($list as $cidr) {
+        if (ip_in_cidr($ip, $cidr)) return true;
+    }
+    return false;
+}
+
 // ---- só o NOFLIX (Oracle) pode usar o proxy ----
+// Direto: REMOTE_ADDR é o IP da Oracle. Via Cloudflare (proxy laranja
+// ligado na frente do cPanel): REMOTE_ADDR é um IP da Cloudflare e o IP
+// real vem em CF-Connecting-IP — mas SÓ confiamos nesse cabeçalho quando
+// a conexão veio de um IP da Cloudflare (lista oficial acima). Qualquer
+// outro IP — incluindo um X-Forwarded-For / CF-Connecting-IP forjado por
+// quem bate direto na origem — continua 403. Sem CF-Connecting-IP válido,
+// a conexão via Cloudflare cai no IP da Cloudflare, que não é o da
+// Oracle, e dá 403 (falha fechada). No fim, só a Oracle passa, direta
+// ou via Cloudflare — e nada mais.
 $remote = $_SERVER['REMOTE_ADDR'] ?? '';
-if ($remote !== $ALLOWED_IP) {
+$clientIp = $remote;
+if (is_cloudflare_ip($remote, $CLOUDFLARE_IPV4, $CLOUDFLARE_IPV6)) {
+    $cfIp = trim($_SERVER['HTTP_CF_CONNECTING_IP'] ?? '');
+    if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP) !== false) {
+        $clientIp = $cfIp;
+    }
+}
+if ($clientIp !== $ALLOWED_IP) {
     http_response_code(403);
     header('Content-Type: text/plain; charset=utf-8');
     die('Acesso negado.');
@@ -88,6 +179,37 @@ if (strpos($path, '..') !== false || !preg_match('#^/[A-Za-z0-9_\-./]+$#', $path
 
 // ($query já veio lá de cima, sem o parâmetro panel.)
 $target = $panelBase . $path . ($query !== '' ? '?' . $query : '');
+
+// ---- Cache-Control por tipo (tudo55 — CDN na frente do proxy) ----
+// O proxy NÃO repassa Cache-Control do painel (o painel não manda nenhum
+// e o HEADERFUNCTION abaixo só deixa passar Content-Type/Length/Range/
+// Accept-Ranges): o cabeçalho é decidido aqui, pelo caminho pedido.
+//  .ts  (segmento HLS): imutável — o mesmo nome de arquivo sempre tem os
+//        mesmos bytes — pode ficar 1 ano no edge e no navegador.
+//  .m3u8 (playlist): muda a cada pedido (ao vivo) — nunca servir parada.
+//  .mp4 e outros vídeos: arquivo fechado por id — cache público de 1 dia.
+//  player_api.php / get.php (JSON da API): dado vivo — nunca cachear.
+//  qualquer outra coisa (chave .key etc.): no-cache por padrão.
+// Resposta de erro (>= 400) nunca é cacheada: o HEADERFUNCTION troca o
+// cabeçalho por no-store ao ver o status (ver abaixo) e o 502 de falha
+// de conexão também manda no-store.
+function proxy_cache_control($path) {
+    $base = strtolower(basename($path));
+    if ($base === 'player_api.php' || $base === 'get.php') {
+        return 'no-store';
+    }
+    $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+    if ($ext === 'ts' || $ext === 'm2ts') {
+        return 'public, max-age=31536000, immutable';
+    }
+    if ($ext === 'm3u8') {
+        return 'no-cache';
+    }
+    if (in_array($ext, ['mp4', 'mkv', 'webm', 'mov', 'avi', 'mpg', 'mpeg', 'm4v', 'f4v', 'ogv', '3gp'], true)) {
+        return 'public, max-age=86400';
+    }
+    return 'no-cache';
+}
 
 // ---- encaminha para o painel, repassando em blocos (streaming) ----
 $ch = curl_init();
@@ -139,6 +261,11 @@ curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $header) {
     $len = strlen($header);
     if (preg_match('/^HTTP\/\d+(?:\.\d+)?\s+(\d+)/i', $header, $m)) {
         http_response_code((int)$m[1]);
+        // tudo55: erro do painel nunca fica em cache — sem isso, um 404/502
+        // de um .ts poderia ficar 1 ano no edge por causa do immutable.
+        if ((int)$m[1] >= 400) {
+            header('Cache-Control: no-store');
+        }
         return $len;
     }
     if (preg_match('/^(Content-Type|Content-Length|Content-Range|Accept-Ranges):/i', $header)) {
@@ -163,6 +290,7 @@ if (substr($path, -5) === '.m3u8') {
     header('Content-Type: video/mp4');
 }
 header('Accept-Ranges: bytes');
+header('Cache-Control: ' . proxy_cache_control($path));
 
 $ok = curl_exec($ch);
 $err = curl_error($ch);
@@ -172,6 +300,7 @@ if ($ok === false) {
     // (Se já saiu algum byte, o status já foi enviado e não dá para trocar.)
     if (!headers_sent()) {
         http_response_code(502);
+        header('Cache-Control: no-store');
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error' => true, 'message' => 'Falha ao conectar ao painel: ' . $err]);
     }

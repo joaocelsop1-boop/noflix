@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
 import "@fontsource-variable/inter";
 import "@fontsource/anton/400.css";
 import "./globals.css";
@@ -7,6 +8,7 @@ import { AppShell } from "@/components/app-shell";
 import { BootIntro } from "@/components/boot-intro";
 import { BootKiller } from "@/components/boot-killer";
 import { ChunkReload } from "@/components/chunk-reload";
+import { getBootPosters } from "@/lib/boot-posters";
 
 export const metadata: Metadata = {
   title: "CinePlus — Assista a séries online, assista a filmes online",
@@ -52,10 +54,39 @@ html,body{background:#141414;color:#fff;margin:0;min-height:100%}
 @keyframes nf-boot-word{0%{opacity:0;transform:translateY(16px) scale(.94)}36%{opacity:1;transform:translateY(0) scale(1)}76%{opacity:1;transform:scale(1.03)}100%{opacity:0;transform:scale(1.12)}}
 @keyframes nf-boot-rule{0%{width:0;opacity:0}40%{width:46vmin;opacity:.9}100%{width:70vmin;opacity:0}}
 @keyframes nf-boot-out{to{opacity:0;visibility:hidden}}
+/* tudo55: mural de capas REAIS atrás da marca no splash — só existe quando
+   o layout passa capas (visitante deslogado, ver RootLayout abaixo). Grade
+   de pôsteres com o véu escuro por cima para a palavra "CinePlus" continuar
+   legível; sem capas, o span nem é renderizado e o boot fica o preto de
+   sempre. Vai no CSS crítico porque o mural tem que pintar na primeira
+   tinta, junto com a marca — não depois do bundle. */
+.nf-boot-wall{position:absolute;inset:0;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:1fr;gap:2px;opacity:.38}
+.nf-boot-wall img{width:100%;height:100%;object-fit:cover;display:block}
+.nf-boot-wall::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.55),rgba(0,0,0,.35) 45%,rgba(0,0,0,.75))}
+@media(min-width:640px){.nf-boot-wall{grid-template-columns:repeat(6,1fr)}}
+@media(min-width:1024px){.nf-boot-wall{grid-template-columns:repeat(8,1fr)}}
 @media (prefers-reduced-motion:reduce){#nf-boot{animation:nf-boot-out .2s linear forwards}.nf-boot-bars i,.nf-boot-glow,.nf-boot-word,.nf-boot-rule{animation:none;opacity:0}}
 `;
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+/**
+ * tudo55: o splash mostra OS FILMES DE VERDADE para o visitante deslogado.
+ * A detecção é só a presença do cookie de sessão do PHP (`PHPSESSID` —
+ * o backend usa o nome padrão do PHP, sem session_name próprio; o cookie
+ * é HttpOnly, então só o servidor vê — o JS do navegador não consegue).
+ * Sem cookie, o visitante com certeza não está logado: o layout busca as
+ * capas (getBootPosters) e o BootIntro renderiza o mural atrás da marca.
+ * Com cookie, NÃO há busca nenhuma de catálogo e o boot fica exatamente
+ * como hoje (preto liso + marca) — o pior caso é um cookie expirado, que
+ * só perde o mural no splash e continua vendo as capas na tela de login.
+ * Nada aqui chama o backend PHP: a checagem é local e não custa latência.
+ * Custo conhecido: ler cookies() no layout raiz torna todas as rotas
+ * dinâmicas (o build passa a mostrar ƒ em vez de ○) — o shell passa a
+ * ser renderizado por requisição em vez de servido do cache estático.
+ */
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
+  const hasSession = cookieStore.has("PHPSESSID");
+  const bootPosters = hasSession ? [] : await getBootPosters();
   return (
     <html lang="en" style={{ backgroundColor: "#141414", colorScheme: "dark" }}>
       <head>
@@ -76,6 +107,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
         <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="" />
+        {/* tudo55 (CDN): o vídeo vem do proxy do painel no cPanel — o
+            preconnect aquece DNS + TCP + TLS antes do primeiro play.
+            O host certo é webplayer (não webpartition). image.tmdb.org
+            (capas) já tinha preconnect na linha acima. */}
+        <link rel="preconnect" href="https://webplayer.storestreaming.shop" crossOrigin="" />
         <link rel="preconnect" href="https://m.media-amazon.com" crossOrigin="" />
         <link rel="preconnect" href="https://images.metahub.space" crossOrigin="" />
         <link rel="dns-prefetch" href="https://api.themoviedb.org" />
@@ -92,7 +128,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* tudo27 (item 5): tira o splash na hidratação — ver boot-killer.tsx */}
         <BootKiller />
         {/* server-rendered so the title card is the first paint, never a flash */}
-        <BootIntro />
+        <BootIntro posters={bootPosters} />
         <StoreProvider>
           <AppShell>{children}</AppShell>
         </StoreProvider>

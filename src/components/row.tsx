@@ -186,6 +186,50 @@ export function PosterCard({
 
   const saved = inList(title.slug);
 
+  /* tudo55: mesmo motivo do PanelPosterCard (ver panel-home.tsx) — o
+     ShelfStrip arrasta com o mouse e um clique comum (a mão mexe alguns
+     px entre apertar e soltar) rola a fileira e o `click` cai no ancestral
+     comum em vez do botão, ou é engolido (>8px, `swallowClick`). O cartão
+     garante o próprio tap com captura do ponteiro (só mouse/caneta; o
+     toque continua nativo). O onClick vira fallback (teclado, toque e
+     quando a captura falha). A prévia de hover não muda. */
+  const downPos = useRef<{ x: number; y: number } | null>(null);
+  const tapHandled = useRef(false);
+  const tapTimer = useRef<number | null>(null);
+  const go = () => openTitle(title.slug);
+  const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "touch") return;
+    downPos.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* sem captura o click nativo continua valendo (fallback abaixo) */
+    }
+  };
+  const onCardPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = downPos.current;
+    downPos.current = null;
+    if (!d || e.pointerType === "touch") return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 10) {
+      tapHandled.current = true;
+      if (tapTimer.current) window.clearTimeout(tapTimer.current);
+      tapTimer.current = window.setTimeout(() => {
+        tapHandled.current = false;
+      }, 350);
+      go();
+    }
+  };
+  const onCardPointerCancel = () => {
+    downPos.current = null;
+  };
+  const onCardClick = () => {
+    if (tapHandled.current) {
+      tapHandled.current = false;
+      return;
+    }
+    go();
+  };
+
   return (
     <div className="relative">
       <div className="flex items-end">
@@ -203,7 +247,10 @@ export function PosterCard({
         type="button"
         onPointerEnter={scheduleOpen}
         onPointerLeave={scheduleClose}
-        onClick={() => openTitle(title.slug)}
+        onPointerDown={onCardPointerDown}
+        onPointerUp={onCardPointerUp}
+        onPointerCancel={onCardPointerCancel}
+        onClick={onCardClick}
         className={cn(
           "group relative block shrink-0 snap-start overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
           "w-[var(--nf-card-w,186px)]",

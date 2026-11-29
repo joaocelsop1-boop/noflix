@@ -52,10 +52,30 @@ const SCRIPT = `(function(){
   window.setTimeout(kill, 1200); /* tudo54 (parte 3): 2,1s -> 1,2s — inspeção ao vivo 12:21 mediu ~5s de splash antes do login; reverte o tudo48 (0,9s -> 2,1s). A animação CSS foi reescalada junto (layout.tsx), então o efeito ainda toca até o fim, só mais rápido. */
 })();`;
 
-export function BootIntro() {
+export function BootIntro({ posters = [] }: { posters?: string[] }) {
   return (
     <>
       <div id="nf-boot" aria-hidden="true">
+        {/* tudo55: mural de capas REAIS atrás da marca — só quando o layout
+            passa capas (visitante deslogado). As 4 primeiras carregam
+            ansiosas e com prioridade alta, como na faixa da tela de login;
+            sem capas, o span nem existe e o boot fica o preto de sempre.
+            O mural é só mais um filho do #nf-boot: o mecanismo de esconder
+            (classe .nf-boot-gone, nunca remover o nó — tudo50) não muda,
+            e o script inline abaixo continua exatamente igual. */}
+        {posters.length > 0 && (
+          <span className="nf-boot-wall" aria-hidden="true">
+            {posters.map((src, i) => (
+              <img
+                key={`${i}-${src}`}
+                src={src}
+                alt=""
+                loading={i < 4 ? "eager" : "lazy"}
+                fetchPriority={i < 4 ? "high" : "auto"}
+              />
+            ))}
+          </span>
+        )}
         <span className="nf-boot-glow" />
         <span className="nf-boot-bars">
           <i />

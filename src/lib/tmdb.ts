@@ -105,6 +105,47 @@ function norm(s: string): string {
 
 /** Quão bem o candidato do TMDB casa com o título do painel (0–110).
     Exportado para o teste de lógica (tudo26) — função pura. */
+
+/** tudo55 (K3): palavras que NÃO distinguem um título — artigos e
+ * preposições. Só valem no portão de variante abaixo: "O Senhor dos
+ * Anéis" vs "Senhor dos Anéis" é o mesmo título; "Toronto" não é. */
+const TITLE_STOPWORDS = new Set([
+  "o", "a", "os", "as", "um", "uma", "uns", "umas",
+  "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
+  "por", "pelo", "pela", "pelos", "pelas", "ao", "aos",
+  "the", "of",
+]);
+
+/** tudo55 (K3): palavras que distinguem as variantes da franquia
+ * Law & Order, agrupadas por variante (título normalizado, sem acento).
+ * O original ("Lei e Ordem" / "Law & Order") não tem palavra própria —
+ * é o conjunto vazio. Uma palavra extra do candidato só é "o mesmo
+ * título com o subtítulo completo" quando pertence à variante que a
+ * BUSCA já nomeia (ver franchiseExtraAllowed, abaixo): "Toronto" na
+ * busca libera "intencao criminal" no candidato, mas a busca nua
+ * ("Lei e Ordem") não libera nada — senão ela herdaria a nota de
+ * qualquer variante. */
+const FRANCHISE_VARIANT_WORDS: string[][] = [
+  ["toronto", "intencao", "criminal", "intent"],
+  ["vitimas", "especiais", "unidade", "special", "victims", "unit", "svu"],
+  ["crime", "organizado", "organized"],
+  ["crimes", "premeditados", "criminal", "intent", "intencao"],
+];
+
+/** Palavras extras do candidato que NÃO disparam o teto do tudo26:
+ * a união dos grupos de variante que compartilham ao menos uma palavra
+ * com a busca. Busca sem palavra de variante → conjunto vazio → toda
+ * palavra extra dispara o teto (a busca nua nunca herda variante). */
+function franchiseExtraAllowed(qWords: string[]): Set<string> {
+  const allowed = new Set<string>();
+  for (const group of FRANCHISE_VARIANT_WORDS) {
+    if (group.some((w) => qWords.includes(w))) {
+      for (const w of group) allowed.add(w);
+    }
+  }
+  return allowed;
+}
+
 export function scoreMatch(
   query: string,
   queryYear: number | undefined,
@@ -115,10 +156,17 @@ export function scoreMatch(
   const q = norm(query);
   if (!t || !q) return 0;
   let score: number;
+  /* tudo55: prefixo/substring — o candidato é um título MAIS CURTO que
+     a busca (ou vice-versa). O portão de variante abaixo precisa saber. */
+  let prefixOrIncludes = false;
   if (t === q) score = 100;
-  else if (t.startsWith(q) || q.startsWith(t)) score = 85;
-  else if (t.includes(q) || q.includes(t)) score = 70;
-  else {
+  else if (t.startsWith(q) || q.startsWith(t)) {
+    score = 85;
+    prefixOrIncludes = true;
+  } else if (t.includes(q) || q.includes(t)) {
+    score = 70;
+    prefixOrIncludes = true;
+  } else {
     const qw = q.split(" ").filter((w) => w.length > 2);
     const tw = new Set(t.split(" "));
     const hits = qw.filter((w) => tw.has(w)).length;
@@ -127,27 +175,61 @@ export function scoreMatch(
     else if (hits > 0) score = 40 + Math.round((hits / qw.length) * 20);
     else return 0;
   }
+  const tWords = new Set(t.split(" ").filter(Boolean));
+  const qWords = q.split(" ").filter(Boolean);
+  /* tudo55 (K3 — sintoma B): a busca tem palavra a mais que o candidato
+     e o candidato é só o prefixo dela — é OUTRA série, a matriz da
+     franquia, não a variante ("Lei e Ordem: Toronto" vs "Lei e Ordem"
+     1990; "Moana 2" vs "Moana"). Sem este portão, o original vencia com
+     85 quando o ano do painel não chegava (sem ano não havia nem a
+     penalidade de -40) e herdava a nota da variante. Palavras que são
+     só artigo/preposição não contam ("O Senhor dos Anéis" vs "Senhor
+     dos Anéis" continua o mesmo título). Simétrico ao teto do tudo26:
+     capa em 60 (com o bônus de ano dá 70 < 75) — nunca passa. */
+  if (prefixOrIncludes && score > 60) {
+    const queryExtra = qWords.filter(
+      (w) => !tWords.has(w) && !TITLE_STOPWORDS.has(w),
+    );
+    if (queryExtra.length > 0) score = 60;
+  }
   /* tudo26: candidato com palavras a mais que a busca é OUTRO título
      ("A Noiva Cadáver" não é "A Noiva!") — mesmo com o ano igual, um
      prefixo/substring com palavra extra não pode passar no MIN_SCORE.
-     Capa a pontuação de título em 60 (com o bônus de ano dá 70 < 75). */
-  const tWords = new Set(t.split(" ").filter(Boolean));
-  const qWords = q.split(" ").filter(Boolean);
+     Capa a pontuação de título em 60 (com o bônus de ano dá 70 < 75).
+     tudo55: EXCEÇÃO — quando a palavra extra é só o subtítulo canônico
+     da variante que a busca já nomeia ("Lei e Ordem: Toronto" vs
+     "Lei & Ordem Toronto: Intenção Criminal": extras "intencao
+     criminal" são o nome completo da MESMA série — o painel usa o
+     nome curto). Sem a exceção, o candidato certo morria em 60 + 10 =
+     70 < 75 e NENHUMA tentativa da escada o aceitava (foi o sintoma A:
+     a busca queimava a escada inteira e nunca resolvia). A exceção só
+     vale para a variante nomeada na busca — a busca nua ("Lei e
+     Ordem") continua com o teto e não herda Toronto/SVU. */
   if (
     qWords.length > 0 &&
     qWords.every((w) => tWords.has(w)) &&
     tWords.size > qWords.length &&
     score > 60
   ) {
-    score = 60;
+    const candidateExtra = [...tWords].filter((w) => !qWords.includes(w));
+    const allowed = franchiseExtraAllowed(qWords);
+    if (!candidateExtra.every((w) => allowed.has(w))) {
+      score = 60;
+    }
   }
   const cy = candDate ? Number(candDate.slice(0, 4)) : NaN;
   if (queryYear && Number.isFinite(cy)) {
     if (cy === queryYear) score += 10;
     else if (Math.abs(cy - queryYear) === 1) score += 3;
-    /* tudo25: ano bem diferente é quase certeza de filme errado — pesa
-       forte para o match não passar. */
-    else if (Math.abs(cy - queryYear) > 2) score -= 40;
+    /* tudo55: ano bem diferente com ano do painel conhecido é REJEIÇÃO,
+       não penalidade — o -40 do tudo25 não segurava nada quando o ano
+       não chegava (o caso do sintoma B), e com ano conhecido nenhum
+       bônus futuro pode resgatar um candidato de outra década (1990
+       vs 2024). Regra de ouro: nota errada é pior que nota ausente.
+       (Comportamento observável igual ao -40 no MIN_SCORE 75: 100-40
+       = 60 também não passava; a rejeição só deixa a regra explícita
+       e à prova de bônus futuros.) */
+    else if (Math.abs(cy - queryYear) > 2) return 0;
   }
   return score;
 }
@@ -417,6 +499,11 @@ const FRANCHISE_PHRASES: Array<[RegExp, string]> = [
   [/\blei e ordem\b/gi, "Law & Order"],
   [/\bunidade de vitimas especiais\b/gi, "Special Victims Unit"],
   [/\bvitimas especiais\b/gi, "Special Victims Unit"],
+  /* tudo55: o painel abrevia SVU ("Lei e Ordem: SVU") — sem expandir,
+     o alias "Law & Order SVU" não casa o original "Law & Order:
+     Special Victims Unit" (só 2 de 3 palavras) e a série ficava sem ★,
+     ou pior, caía no original. */
+  [/\bsvu\b/gi, "Special Victims Unit"],
   [/\bintencao criminal\b/gi, "Criminal Intent"],
   [/\bcrimes premeditados\b/gi, "Criminal Intent"],
   [/\bcrime organizado\b/gi, "Organized Crime"],
@@ -664,12 +751,18 @@ async function writeDisk(cacheKey: string, meta: TmdbMeta | null): Promise<void>
  * tudo54: v4 -> v5 — a escada de tentativas mudou (consultas
  * encurtadas + alias de franquia) e o score passou a valer contra o
  * alias; os nulls v4 de títulos que a escada nova acharia ("Lei e
- * Ordem: Toronto" é um deles) têm que ser tentados de novo. */
+ * Ordem: Toronto" é um deles) têm que ser tentados de novo.
+ * tudo55: v5 -> v6 — o scoreMatch mudou (portão de variante + isenção
+ * de subtítulo de franquia + rejeição dura por ano) e o v5 guarda
+ * entradas ENVENENADAS: o meta errado de "Lei e Ordem: Toronto"
+ * (★ 7.3 · 1990 do original, resolvido sem ano) e nulls de títulos
+ * que agora casam (Toronto 95). Sem subir a versão, a prateleira
+ * seguiria servindo o ★ errado do disco por 7 dias. */
 function tmdbCacheKey(ref: TmdbRef): string {
   const cleaned = cleanTitle(ref.title);
   const title = cleaned.title;
   const year = cleaned.year ?? ref.year;
-  return `v5|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
+  return `v6|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
 }
 
 /**

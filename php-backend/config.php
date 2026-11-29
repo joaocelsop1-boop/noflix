@@ -93,6 +93,7 @@ function get_settings($pdo) {
     ensure_payment_columns($pdo);
     ensure_user_columns($pdo);
     ensure_sessions_schema($pdo);
+    ensure_remember_schema($pdo);
     ensure_catalog_schema($pdo);
     $stmt = $pdo->query("SELECT * FROM settings WHERE id = 1 LIMIT 1");
     $row = $stmt->fetch();
@@ -246,11 +247,14 @@ function user_screens_limit($pdo, $userId) {
 
 // Apaga a linha da sessão (logout): sem ela o token continuaria válido
 // até o próximo login expulsá-lo. Chamado pela action `logout` de api.php.
+// tudo55: apaga JUNTO os tokens lembrar-de-mim vinculados a esta sessão —
+// sem isso o cookie persistente restauraria uma sessão que já morreu.
 function revoke_session_token($pdo, $userId, $token) {
     if ($token === '' || $token === null) return;
     try {
         ensure_sessions_schema($pdo);
         $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ? AND token = ?")->execute([intval($userId), (string)$token]);
+        revoke_remember_tokens_for_session($pdo, (string)$token);
     } catch (Throwable $e) {
         error_log('revoke_session_token: ' . $e->getMessage());
     }
@@ -270,11 +274,15 @@ function mint_session_token($pdo, $userId, $deviceLabel = null) {
         $count = (int)$countStmt->fetchColumn();
         if ($count >= $limit) {
             $excess = $count - $limit + 1;
-            $oldStmt = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
+            $oldStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
             $oldStmt->execute([intval($userId)]);
-            $oldIds = $oldStmt->fetchAll(PDO::FETCH_COLUMN);
-            foreach ($oldIds as $oldId) {
-                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$oldId]);
+            $oldRows = $oldStmt->fetchAll();
+            foreach ($oldRows as $oldRow) {
+                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$oldRow['id']]);
+                // tudo55: a sessão expulsa leva junto o seu token
+                // lembrar-de-mim — sem isso o aparelho antigo restauraria
+                // sozinho a sessão que o novo login acabou de encerrar.
+                revoke_remember_tokens_for_session($pdo, (string)$oldRow['token']);
             }
         }
         $pdo->prepare("INSERT INTO user_sessions (user_id, token, device_label) VALUES (?, ?, ?)")->execute([intval($userId), $token, $deviceLabel]);
@@ -290,6 +298,184 @@ function mint_session_token($pdo, $userId, $deviceLabel = null) {
         }
     }
     return $token;
+}
+
+// ---------- login persistente (tudo55): token "lembrar de mim" ----------
+// CAUSA RAIZ: a sessão PHP é curta por desenho — este arquivo nunca definiu
+// session.cookie_lifetime (default 0: o PHPSESSID é cookie de sessão, morre
+// ao fechar o navegador/app) nem session.gc_maxlifetime (default 1440s: os
+// dados da sessão no servidor podem ser coletados após 24 min parado). O
+// login só gravava $_SESSION + o token em user_sessions — não havia NENHUM
+// cookie persistente. Fechou o app/site = login de novo (a sessão do junior
+// não estava ativa no início do teste do tudo54 por isso). O Next.js só
+// repassa o cookie PHP verbatim, então herdava a vida curta. O FIX É NO
+// SERVIDOR: o APK é um WebView puro com cookies aceitos por padrão
+// (MainActivity não mexe no CookieManager) — um cookie com Expires
+// sobrevive ao fechamento do app sem mudar nada no APK.
+// Como funciona: no login, além da sessão, é emitido um token lembrar-de-
+// mim (selector público + validator secreto de 32 bytes aleatórios). O
+// validator NUNCA é guardado cru: só o hash SHA-256 vai para a tabela
+// remember_tokens. O cookie `nf_remember` (HttpOnly + Secure + SameSite=Lax,
+// 30 dias) carrega "selector:validator". Sem sessão PHP válida, o
+// current_user() tenta restaurar a sessão por esse token — e SÓ restaura se
+// a sessão user_sessions que ele referencia AINDA EXISTIR (outro aparelho
+// logando com o limite de telas, ou logout, apaga a sessão E o token junto
+// — a regra de sessão única do tudo20/tudo51 continua valendo). O token
+// restaura só a SESSÃO (identidade); o check de plano (canWatch) continua
+// sendo feito normalmente depois.
+// O validator NÃO gira na restauração DE PROPÓSITO: o middleware do Next
+// chama `me` a cada navegação e NÃO repassa Set-Cookie ao navegador — se o
+// validator mudasse ali, o cookie do navegador ficaria inválido e o usuário
+// cairia no login na navegação seguinte. O que desliza é a validade: a cada
+// uso o expires_at no banco vai para +30 dias e o cookie é reemitido com o
+// MESMO valor e Expires novo — a reemissão chega ao navegador pela rota
+// /api/panel/me (que repassa Set-Cookie); se ela se perder no caminho, o
+// cookie antigo continua válido até o Expires original (30 dias do login).
+define('REMEMBER_COOKIE_NAME', 'nf_remember');
+define('REMEMBER_TOKEN_TTL', 30 * 24 * 3600); // 30 dias, em segundos
+
+// Tabela do token lembrar-de-mim (auto-criação, mesmo padrão do
+// ensure_catalog_schema do tudo52): NENHUMA migração manual no banco vivo.
+//   selector — identificador público da linha (24 hex), usado no lookup.
+//   token_hash — SHA-256 do validator (o validator cru nunca é guardado).
+//   session_token — a sessão user_sessions que este token restaura; quando
+//     ela morre (logout / expulsa por outro aparelho), o token morre junto.
+//   expires_at — validade deslizante (renovada a cada uso, +30 dias).
+function ensure_remember_schema($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS remember_tokens (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, selector VARCHAR(32) NOT NULL UNIQUE, token_hash CHAR(64) NOT NULL, session_token VARCHAR(255) NOT NULL, device_label VARCHAR(100) NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(user_id), INDEX(expires_at), INDEX(session_token)) ENGINE=InnoDB");
+    } catch (Throwable $e) {
+        error_log('ensure_remember_schema: ' . $e->getMessage());
+    }
+}
+
+function remember_cookie_options($expires) {
+    return [
+        'expires' => (int)$expires,
+        'path' => '/',
+        'domain' => '',
+        'secure' => true,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ];
+}
+
+// Emite o token lembrar-de-mim para ESTA sessão e grava o cookie. Chamado
+// no login/cadastro, logo após mint_session_token(). Se o banco falhar, só
+// loga — o login continua valendo (só não persiste por 30 dias).
+function mint_remember_token($pdo, $userId, $sessionToken, $deviceLabel = null) {
+    if ($sessionToken === '' || $sessionToken === null) return;
+    try {
+        ensure_remember_schema($pdo);
+        $selector = bin2hex(random_bytes(12));  // 24 hex — identifica a linha
+        $validator = bin2hex(random_bytes(32)); // 64 hex — o segredo (nunca guardado cru)
+        $hash = hash('sha256', $validator);
+        $pdo->prepare("INSERT INTO remember_tokens (user_id, selector, token_hash, session_token, device_label, expires_at) VALUES (?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))")->execute([intval($userId), $selector, $hash, (string)$sessionToken, $deviceLabel]);
+        setcookie(REMEMBER_COOKIE_NAME, $selector . ':' . $validator, remember_cookie_options(time() + REMEMBER_TOKEN_TTL));
+    } catch (Throwable $e) {
+        error_log('mint_remember_token: ' . $e->getMessage());
+    }
+}
+
+// Apaga o cookie lembrar-de-mim do navegador (logout). A revogação no banco
+// é feita por revoke_remember_tokens_for_session().
+function clear_remember_cookie() {
+    setcookie(REMEMBER_COOKIE_NAME, '', remember_cookie_options(time() - 3600));
+}
+
+// Apaga os tokens lembrar-de-mim vinculados a UMA sessão (logout, ou a
+// sessão expulsa por outro aparelho). Sem isso o token restauraria uma
+// sessão que já morreu.
+function revoke_remember_tokens_for_session($pdo, $sessionToken) {
+    if ($sessionToken === '' || $sessionToken === null) return;
+    try {
+        ensure_remember_schema($pdo);
+        $pdo->prepare("DELETE FROM remember_tokens WHERE session_token = ?")->execute([(string)$sessionToken]);
+    } catch (Throwable $e) {
+        error_log('revoke_remember_tokens_for_session: ' . $e->getMessage());
+    }
+}
+
+// Restaura a sessão a partir do cookie lembrar-de-mim. Chamado por
+// current_user() quando não há sessão PHP ativa. Devolve true se restaurou.
+// Regras: token expirado, validator errado ou sessão vinculada morta =
+// token apagado + cookie limpo. Se a sessão morreu porque outro aparelho
+// entrou, o flag session_token_mismatch é setado para o `me` devolver
+// sessionEnded e o app mostrar o motivo certo em vez de só cair no login.
+function restore_remember_session($pdo) {
+    $raw = (string)($_COOKIE[REMEMBER_COOKIE_NAME] ?? '');
+    if ($raw === '') return false;
+    $parts = explode(':', $raw, 2);
+    if (count($parts) !== 2 || !preg_match('/^[0-9a-f]{24}$/', $parts[0]) || !preg_match('/^[0-9a-f]{64}$/', $parts[1])) {
+        clear_remember_cookie();
+        return false;
+    }
+    [$selector, $validator] = $parts;
+    try {
+        ensure_remember_schema($pdo);
+        $stmt = $pdo->prepare("SELECT * FROM remember_tokens WHERE selector = ? LIMIT 1");
+        $stmt->execute([$selector]);
+        $row = $stmt->fetch() ?: null;
+        if (!$row) {
+            clear_remember_cookie();
+            return false;
+        }
+        if (!hash_equals((string)$row['token_hash'], hash('sha256', $validator))) {
+            // Validator errado: possível roubo/tentativa — apaga a linha.
+            $pdo->prepare("DELETE FROM remember_tokens WHERE id = ?")->execute([(int)$row['id']]);
+            clear_remember_cookie();
+            return false;
+        }
+        if (strtotime((string)$row['expires_at']) <= time()) {
+            $pdo->prepare("DELETE FROM remember_tokens WHERE id = ?")->execute([(int)$row['id']]);
+            clear_remember_cookie();
+            return false;
+        }
+        // A sessão vinculada ainda existe? Se outro aparelho entrou e a
+        // expulsou (limite de telas) ou houve logout, ela não existe mais
+        // — o token morre junto e o usuário volta ao login com o motivo.
+        $sStmt = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND token = ? LIMIT 1");
+        $sStmt->execute([(int)$row['user_id'], (string)$row['session_token']]);
+        if (!$sStmt->fetch()) {
+            $pdo->prepare("DELETE FROM remember_tokens WHERE id = ?")->execute([(int)$row['id']]);
+            $GLOBALS['session_token_mismatch'] = true;
+            clear_remember_cookie();
+            return false;
+        }
+        $uStmt = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+        $uStmt->execute([(int)$row['user_id']]);
+        $user = $uStmt->fetch() ?: null;
+        if (!$user) {
+            $pdo->prepare("DELETE FROM remember_tokens WHERE id = ?")->execute([(int)$row['id']]);
+            clear_remember_cookie();
+            return false;
+        }
+        // Desliza a validade: +30 dias a cada uso, e reemite o cookie com
+        // o MESMO valor e Expires novo (sem girar o validator — ver o
+        // comentário no topo do bloco).
+        $pdo->prepare("UPDATE remember_tokens SET expires_at = DATE_ADD(NOW(), INTERVAL 30 DAY), last_used_at = NOW() WHERE id = ?")->execute([(int)$row['id']]);
+        setcookie(REMEMBER_COOKIE_NAME, $selector . ':' . $validator, remember_cookie_options(time() + REMEMBER_TOKEN_TTL));
+        $reopened = false;
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+            $reopened = true;
+        }
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = (int)$user['id'];
+        $_SESSION['user_name'] = $user['name'];
+        $_SESSION['user_email'] = $user['email'];
+        $_SESSION['user_role'] = $user['role'];
+        $_SESSION['session_token'] = (string)$row['session_token'];
+        unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
+        if ($reopened) session_write_close();
+        return true;
+    } catch (Throwable $e) {
+        error_log('restore_remember_session: ' . $e->getMessage());
+        return false;
+    }
 }
 
 // Normaliza a URL do painel: aceita o que o usuário colar (URL completa do
@@ -339,6 +525,12 @@ function panel_base_url($settings) {
 // token diferente dela e mesmo assim é válido). Ela só serve para a
 // migração graciosa abaixo.
 function current_user($pdo) {
+    if (empty($_SESSION['user_id'])) {
+        // tudo55: sem sessão PHP (fechou o navegador/app, ou os dados da
+        // sessão expiraram no servidor após 24 min parado) — tenta
+        // restaurar pelo token lembrar-de-mim antes de declarar deslogado.
+        restore_remember_session($pdo);
+    }
     if (empty($_SESSION['user_id'])) return null;
     // Garante as colunas/tabela antes de ler/gravar o token: o stream.php
     // chama current_user() antes de get_settings(), então não dá para

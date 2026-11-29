@@ -77,6 +77,25 @@ function stream_content_type($ext) {
     return $map[strtolower($ext)] ?? 'application/octet-stream';
 }
 
+// tudo55 (CDN): mesmo Cache-Control do proxy-painel.php para o que este
+// arquivo repassa em blocos — o navegador (e qualquer cache no caminho)
+// pode guardar o segmento. A playlist (.m3u8) NÃO passa por aqui: vai
+// por serve_playlist(), que já manda no-cache. Os dois arquivos têm que
+// continuar iguais (ver proxy_cache_control() em proxy-painel.php).
+function stream_cache_control($ext) {
+    $ext = strtolower($ext);
+    if ($ext === 'ts' || $ext === 'm2ts' || $ext === 'mp2t') {
+        return 'public, max-age=31536000, immutable';
+    }
+    if ($ext === 'm3u8') {
+        return 'no-cache';
+    }
+    if (in_array($ext, ['mp4', 'mkv', 'webm', 'mov', 'avi', 'mpg', 'mpeg', 'm4v', 'f4v', 'ogv', '3gp'], true)) {
+        return 'public, max-age=86400';
+    }
+    return 'no-cache';
+}
+
 function panel_stream_url($kind, $rest) {
     global $panelHost, $panelUser, $panelPass;
     // ?panel=... diz ao proxy qual painel usar (URL do admin). O proxy lê,
@@ -235,6 +254,10 @@ function serve_passthrough($url, $ext) {
         $len = strlen($header);
         if (preg_match('/^HTTP\/\d+(?:\.\d+)?\s+(\d+)/i', $header, $m)) {
             http_response_code((int)$m[1]);
+            // tudo55: erro do painel nunca fica em cache (ver proxy-painel.php).
+            if ((int)$m[1] >= 400) {
+                header('Cache-Control: no-store');
+            }
             return $len;
         }
         if (preg_match('/^(Content-Type|Content-Length|Content-Range|Accept-Ranges):/i', $header)) {
@@ -251,6 +274,11 @@ function serve_passthrough($url, $ext) {
     // Tipo padrão caso o painel não envie Content-Type
     header('Content-Type: ' . stream_content_type($ext));
     header('Accept-Ranges: bytes');
+    // tudo55: cache do segmento/vídeo (a playlist já manda no-cache em
+    // serve_playlist). O Cache-Control do painel não é repassado (o
+    // HEADERFUNCTION acima só deixa passar Content-Type/Length/Range/
+    // Accept-Ranges), então este é o que vale.
+    header('Cache-Control: ' . stream_cache_control($ext));
     curl_exec($ch);
     curl_close($ch);
     exit;

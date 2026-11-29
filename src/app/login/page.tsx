@@ -7,6 +7,7 @@ import { ensureDefaultProfile } from "@/components/store";
 import { fetchPanelMe, panelLogin, panelRegister } from "@/lib/panel";
 import { apiUrl, appUrl } from "@/lib/paths";
 import { artUrl } from "@/lib/img";
+import { cleanTitle } from "@/lib/title-clean";
 
 type Mode = "login" | "register";
 
@@ -15,6 +16,82 @@ type ShowcasePoster = { key: string; name: string; poster: string };
 
 /** Quantas capas reais a vitrine do login mostra (mural + faixa). */
 const SHOWCASE_LIMIT = 24;
+
+/** Quantos resultados a busca por "moana" pode trazer (só os exatos viram capa). */
+const MOANA_SEARCH_LIMIT = 50;
+
+/** Título limpo normalizado ("Moana 2 4K" / "MOANA 2 (Cinema)" → "moana 2"). */
+function normCleanTitle(name: string): string {
+  return cleanTitle(name)
+    .title.normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * tudo55: posição do título na vitrine — 0 = "Moana", 1 = "Moana 2",
+ * null = qualquer outro. Igualdade EXATA do título limpo: "Moana: Um Mar
+ * de Aventuras", "Moana 3" ou qualquer outro título que só contenha a
+ * palavra não casa, e sufixo de painel ("4K", "(2024)", "Dublado") não
+ * atrapalha porque o cleanTitle já o tirou.
+ */
+function moanaRank(name: string): 0 | 1 | null {
+  const t = normCleanTitle(name);
+  if (t === "moana") return 0;
+  if (t === "moana 2") return 1;
+  return null;
+}
+
+/** Extrai as capas válidas de um payload de /api/catalogue. */
+function parseShowcase(data: unknown): ShowcasePoster[] {
+  if (!data || typeof data !== "object") return [];
+  const results = (data as { results?: unknown }).results;
+  if (!Array.isArray(results)) return [];
+  const real: ShowcasePoster[] = [];
+  for (const item of results) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { key?: unknown; name?: unknown; poster?: unknown };
+    const poster = typeof rec.poster === "string" ? rec.poster : "";
+    const name = typeof rec.name === "string" ? rec.name : "";
+    const key = typeof rec.key === "string" ? rec.key : "";
+    if (!poster || !name || !key) continue;
+    real.push({ key, name, poster });
+  }
+  return real;
+}
+
+/**
+ * tudo55: Moana e Moana 2 SEMPRE em primeiro — o título principal do
+ * serviço não pode ficar fora da vitrine só porque não entrou nos 24
+ * mais populares. `found` vem da busca por nome; `base` é a lista dos 24.
+ * Sem duplicar: se já estiverem na base, só sobem para o começo (mesma
+ * chave ou mesmo título limpo); se não estiverem, entram no começo com a
+ * capa que a própria busca devolveu. Se nenhum dos dois for achado, a
+ * lista volta como estava (fail open).
+ */
+function pinMoanaFirst(base: ShowcasePoster[], found: ShowcasePoster[]): ShowcasePoster[] {
+  const pinned: ShowcasePoster[] = [];
+  const seenKeys = new Set<string>();
+  const seenTitles = new Set<string>();
+  const ranked = found
+    .map((entry) => ({ entry, rank: moanaRank(entry.name) }))
+    .filter((r): r is { entry: ShowcasePoster; rank: 0 | 1 } => r.rank !== null)
+    .sort((a, b) => a.rank - b.rank);
+  for (const { entry } of ranked) {
+    if (seenKeys.has(entry.key)) continue;
+    const title = normCleanTitle(entry.name);
+    if (seenTitles.has(title)) continue;
+    seenKeys.add(entry.key);
+    seenTitles.add(title);
+    pinned.push(entry);
+  }
+  const rest = base.filter(
+    (entry) => !seenKeys.has(entry.key) && !seenTitles.has(normCleanTitle(entry.name)),
+  );
+  return [...pinned, ...rest];
+}
 
 /**
  * Login / cadastro do painel — visual escuro estilo frameXTV/CinePlus.
@@ -67,29 +144,26 @@ export default function LoginPage() {
     }
   }, []);
 
+  /* tudo55: vitrine com Moana fixo em primeiro — a lista dos 24 mais
+     populares (tudo54) + uma busca específica por "moana" no mesmo
+     endpoint; o pinMoanaFirst põe Moana e Moana 2 no começo sem duplicar.
+     Fail open: se qualquer uma das duas falhar, a outra continua valendo;
+     se nenhuma achar o Moana, a vitrine fica como estava. */
   useEffect(() => {
     let alive = true;
-    void fetch(apiUrl(`/api/catalogue?tab=movie&offset=0&limit=${SHOWCASE_LIMIT}`))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: unknown) => {
-        if (!alive || !data || typeof data !== "object") return;
-        const results = (data as { results?: unknown }).results;
-        if (!Array.isArray(results)) return;
-        const real: ShowcasePoster[] = [];
-        for (const item of results) {
-          if (!item || typeof item !== "object") continue;
-          const rec = item as { key?: unknown; name?: unknown; poster?: unknown };
-          const poster = typeof rec.poster === "string" ? rec.poster : "";
-          const name = typeof rec.name === "string" ? rec.name : "";
-          const key = typeof rec.key === "string" ? rec.key : "";
-          if (!poster || !name || !key) continue;
-          real.push({ key, name, poster });
-        }
-        if (real.length > 0) setPosters(real);
-      })
-      .catch(() => {
-        /* catálogo fora = login sem vitrine, nunca sem login */
-      });
+    const fetchShowcase = (url: string): Promise<ShowcasePoster[]> =>
+      fetch(apiUrl(url))
+        .then((res) => (res.ok ? res.json() : null))
+        .then(parseShowcase)
+        .catch(() => []);
+    void Promise.all([
+      fetchShowcase(`/api/catalogue?tab=movie&offset=0&limit=${SHOWCASE_LIMIT}`),
+      fetchShowcase(`/api/catalogue?tab=movie&q=moana&limit=${MOANA_SEARCH_LIMIT}`),
+    ]).then(([base, found]) => {
+      if (!alive) return;
+      const merged = pinMoanaFirst(base, found);
+      if (merged.length > 0) setPosters(merged);
+    });
     return () => {
       alive = false;
     };
@@ -196,7 +270,8 @@ export default function LoginPage() {
       {/* tudo54 (parte 3): faixa de capas reais acima do cartão — no
           celular o mural de fundo fica quase todo coberto pelo cartão, então
           a faixa garante que os filmes de verdade apareçam em qualquer tela.
-          Só existe quando há capas; sem elas, some sem deixar buraco. */}
+          Só existe quando há capas; sem elas, some sem deixar buraco.
+          tudo55: Moana e Moana 2 são as duas primeiras capas da faixa. */}
       {posters.length > 0 && (
         <section
           aria-label="Filmes em destaque na CinePlus"
@@ -206,13 +281,17 @@ export default function LoginPage() {
             Em destaque na CinePlus
           </p>
           <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {posters.map((entry) => (
+            {posters.map((entry, i) => (
               <img
                 key={`strip-${entry.key}`}
                 src={artUrl(entry.poster)}
                 alt={entry.name}
                 title={entry.name}
-                loading="lazy"
+                /* tudo55: as 4 primeiras capas (Moana e Moana 2 à frente)
+                   carregam ansiosas e com prioridade alta — na carga fria
+                   o fundo ficava preto até as imagens decodificarem. */
+                loading={i < 4 ? "eager" : "lazy"}
+                fetchPriority={i < 4 ? "high" : "auto"}
                 className="h-[104px] w-[70px] shrink-0 rounded-md border border-white/10 object-cover shadow-lg"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";

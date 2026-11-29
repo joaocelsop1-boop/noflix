@@ -14,6 +14,12 @@ if ($logoutUserId && $logoutToken) {
         if (isset($pdo)) revoke_session_token($pdo, (int)$logoutUserId, (string)$logoutToken);
     } catch (Throwable $e) { /* logout não pode falhar por causa da revogação */ }
 }
+// tudo55: apaga o cookie lembrar-de-mim do navegador (a revogação no banco
+// já aconteceu em revoke_session_token). O setcookie vai direto — este
+// arquivo só inclui o config.php quando há sessão, e o logout não pode
+// depender do banco. Os parâmetros são os mesmos do cookie emitido em
+// config.php (REMEMBER_COOKIE_NAME): path '/', Secure, HttpOnly, SameSite=Lax.
+setcookie('nf_remember', '', ['expires' => time() - 3600, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
 $_SESSION = [];
 if (ini_get('session.use_cookies')) {
     $params = session_get_cookie_params();

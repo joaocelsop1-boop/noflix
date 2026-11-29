@@ -70,6 +70,7 @@ export function NativePlayer({
   onTick,
   onEnded,
   onError,
+  onFirstFrame,
   onNext,
   nextLabel,
   isPanel = false,
@@ -96,6 +97,10 @@ export function NativePlayer({
   onTick?: (state: { current: number; total: number }) => void;
   onEnded?: () => void;
   onError?: () => void;
+  /** tudo55 (FALHA 1): o pai segura a arte dele até o primeiro quadro de
+      verdade — avisa aqui (ver markFirstFrame), em vez de o pai adivinhar
+      pelo nativeState "ready". */
+  onFirstFrame?: () => void;
   /** play the next episode — powers the Netflix-style end card */
   onNext?: () => void;
   nextLabel?: string;
@@ -148,6 +153,42 @@ export function NativePlayer({
     // O volume do elemento fica em 1: o ganho é quem controla o volume.
     video.volume = 1;
   }, []);
+  /**
+   * tudo55 (FALHA 1): o primeiro quadro DE VERDADE — o 'playing' sozinho
+   * não basta: ele dispara quando a reprodução começa, mas o quadro pode
+   * ainda não ter sido apresentado (o tudo54 desmontava a arte no
+   * 'playing' e o <video> preto aparecia). requestVideoFrameCallback só
+   * dispara quando um quadro foi apresentado ao compositor — é o sinal
+   * certo de que o vídeo está visível. Sem ele (Safari antigo), cai no
+   * 'playing' direto. Também avisa o pai (onFirstFrame), que segura a
+   * arte dele até aqui. Chamar de novo depois do 1º quadro é inofensivo
+   * (setState idempotente).
+   */
+  const markFirstFrame = useCallback(() => {
+    const done = () => {
+      setHasFrame(true);
+      onFirstFrameRef.current?.();
+    };
+    const video = videoRef.current;
+    if (!video) {
+      done();
+      return;
+    }
+    const rVFC = (
+      video as HTMLVideoElement & {
+        requestVideoFrameCallback?: (cb: (now: number, metadata: unknown) => void) => number;
+      }
+    ).requestVideoFrameCallback;
+    if (typeof rVFC === "function") {
+      try {
+        rVFC.call(video, () => done());
+        return;
+      } catch {
+        /* cai no imediato abaixo */
+      }
+    }
+    done();
+  }, []);
   const videoEl = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node;
     /* no `crossOrigin`: provider CDNs rarely send CORS headers, and a plain
@@ -183,6 +224,13 @@ export function NativePlayer({
   });
   const failedRef = useRef(false);
   const onErrorRef = useRef(onError);
+  /* tudo55 (FALHA 1): espelho do onFirstFrame — o handler de 'playing'
+     vive numa closure antiga (efeito de listeners), igual ao onErrorRef. */
+  const onFirstFrameRef = useRef(onFirstFrame);
+  useEffect(() => {
+    onErrorRef.current = onError;
+    onFirstFrameRef.current = onFirstFrame;
+  }, [onError, onFirstFrame]);
   /* tudo20: o watchdog do intervalo roda numa closure antiga, então espelha
      sourceIndex/playable em refs para ele ver a fonte atual. trialRef marca
      que a fonte atual veio do watchdog (troca por trava no meio) — se ela
@@ -193,9 +241,6 @@ export function NativePlayer({
      sincronização o preenche antes de qualquer trava acontecer. */
   const playableRef = useRef<NativeSource[]>([]);
   const trialRef = useRef<{ from: number; to: number } | null>(null);
-  useEffect(() => {
-    onErrorRef.current = onError;
-  }, [onError]);
 
   const [sourceIndex, setSourceIndex] = useState(0);
   /** 0 = straight to the CDN, 1 = through our relay */
@@ -205,6 +250,12 @@ export function NativePlayer({
   /** tudo54: o primeiro quadro já renderizou — enquanto não, a arte do
       título cobre o <video> (abaixo) em vez do quadro preto do boot. */
   const [hasFrame, setHasFrame] = useState(false);
+  /** tudo55 (FALHA 1): a URL da arte quebrou (o proxy devolveu 404) — sem
+      isso o <img> quebrado pintava nada sobre o <video> preto. Com a
+      falha, some o <img> e fica só o wash em gradiente (abaixo) até o
+      primeiro quadro. */
+  const [posterBroken, setPosterBroken] = useState(false);
+  useEffect(() => setPosterBroken(false), [poster]);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
@@ -363,7 +414,15 @@ export function NativePlayer({
           /* most browsers only allow muted autoplay until a gesture */
           video.muted = true;
           setMuted(true);
-          void video.play().catch(() => setWaiting(false));
+          void video.play().catch(() => {
+            setWaiting(false);
+            /* tudo55 (FALHA 1): autoplay bloqueado mesmo mudo — o vídeo
+               ficou parado no 0:00 esperando o toque. Levanta SÓ a arte
+               do pai (o <img> daqui continua cobrindo o vídeo) para o
+               botão de play do centro aparecer; o 1º quadro continua
+               sendo o gatilho do markFirstFrame quando tocar. */
+            onFirstFrameRef.current?.();
+          });
         });
     };
 
@@ -660,9 +719,11 @@ export function NativePlayer({
     const onWaiting = () => setWaiting(true);
     const onPlaying = () => {
       setWaiting(false);
-      /* tudo54: o primeiro quadro renderizou — a arte sai e o vídeo fica. */
-      setHasFrame(true);
       ensureAudioBoost();
+      /* tudo55 (FALHA 1): a arte só sai quando o quadro foi apresentado
+         (requestVideoFrameCallback dentro do markFirstFrame) — o 'playing'
+         sozinho deixava o <video> preto aparecer. */
+      markFirstFrame();
     };
     const onVolume = () => {
       // O volume do elemento fica sempre em 1 (o ganho do Web Audio é quem
@@ -709,7 +770,7 @@ export function NativePlayer({
       video.removeEventListener("volumechange", onVolume);
       video.removeEventListener("ended", onEnded);
     };
-  }, [onTick, onEnded]);
+  }, [onTick, onEnded, markFirstFrame]);
 
   /* playback speed, remembered across episodes */
   useEffect(() => {
@@ -1166,17 +1227,29 @@ export function NativePlayer({
         className="h-full w-full bg-black object-contain"
       />
 
+      {/* tudo55 (FALHA 1): wash em gradiente (mesmas cores do placeholder
+          do detalhe) SEMPRE atrás da arte enquanto não há quadro — sem
+          ele, a arte lenta ou quebrada deixava o <video> preto à mostra.
+          O <img> cobre o wash quando carrega; se quebrar, o wash fica. */}
+      {!hasFrame && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-[4] bg-gradient-to-br from-[#1a1033] via-[#0d1526] to-black"
+        />
+      )}
+
       {/* tudo54: a arte/backdrop do título fica POR CIMA do <video> (que é
           preto enquanto não há quadro — o poster do <video> nem sempre
           pinta a tempo) até o primeiro quadro renderizar. Some quando o
           vídeo começa; a URL já vem do cache (detalhe + "Buscando o
           stream…"), então pinta na hora. Fica abaixo da superfície de
           toque (z-10) e nunca bloqueia cliques. */}
-      {poster && !hasFrame && (
+      {poster && !hasFrame && !posterBroken && (
         <img
           src={poster}
           alt=""
           aria-hidden
+          onError={() => setPosterBroken(true)}
           className="pointer-events-none absolute inset-0 z-[5] h-full w-full object-cover"
         />
       )}

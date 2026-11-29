@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Artwork } from "@/components/artwork";
 import {
   CheckIcon,
@@ -19,6 +19,7 @@ import { TrailerStage, useTrailerKeys } from "@/components/trailer";
 import { EpisodeStill } from "@/components/episode-still";
 import { useTmdbMeta } from "@/lib/tmdb-client";
 import { findPanelEquivalent } from "@/lib/panel";
+import { discardPrefetchMedia, prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { artUrl } from "@/lib/img";
 import { cleanTitle } from "@/lib/title-clean";
@@ -64,7 +65,7 @@ function ModalBody({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const { inList, toggleList, toast } = useStore();
+  const { inList, toggleList, toast, progress } = useStore();
   const [season, setSeason] = useState(1);
   const [showSeasons, setShowSeasons] = useState(false);
   const seasons = useMemo(() => seasonsFor(title), [title]);
@@ -72,6 +73,31 @@ function ModalBody({
   const saved = inList(title.slug);
   /* Netflix-style: the trailer starts on its own a beat after the card opens */
   const { videoId: trailerId, advance: nextTrailer } = useTrailerKeys(title.tmdbId, title.kind, 650);
+  /* tudo55: o progresso só é lido na abertura do modal (espelho em ref,
+     padrão do Player) — o prefetch dispara uma vez por título aberto. */
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  /* tudo55: a busca do equivalente no painel começa NA ABERTURA do modal
+     (antes era só no clique do Play) — ela é o primeiro passo lento do
+     play, e o Play reusa a mesma promise em vez de buscar de novo. */
+  const equivalentRef = useRef<Promise<CatalogueEntry | null> | null>(null);
+  useEffect(() => {
+    const found = findPanelEquivalent(title.name);
+    equivalentRef.current = found;
+    let alive = true;
+    void found.then((entry) => {
+      if (!alive || !entry) return;
+      prefetchPanelStream(entry, progressRef.current);
+    });
+    return () => {
+      alive = false;
+      /* fecha o modal sem tocar: derruba o <video> de aquecimento para
+         parar de puxar banda do painel; a resolução guardada continua
+         valendo se o usuário reabrir o título. */
+      discardPrefetchMedia();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title.slug]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -91,7 +117,9 @@ function ModalBody({
   const play = (opts?: { season?: number; episode?: number }) => {
     const s = opts?.season ?? 1;
     const e = opts?.episode ?? 1;
-    void findPanelEquivalent(title.name).then((entry) => {
+    /* tudo55: reusa a busca do equivalente que o prefetch já disparou na
+       abertura do modal — sem ela, o Play buscava de novo no clique. */
+    void (equivalentRef.current ?? findPanelEquivalent(title.name)).then((entry) => {
       if (!entry) {
         toast("Este título não está no seu servidor");
         return;
@@ -382,6 +410,22 @@ function PanelModalBody({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const { progress } = useStore();
+  /* tudo55: o alvo do "Assistir Agora" já é conhecido na abertura (a
+     entrada do painel está na mão): resolve o stream agora — filme, ou
+     série no episódio de retomada (senão S01E01) — e aquece o início do
+     vídeo, para o play ser instantâneo no clique. Fecha sem tocar: só
+     derruba o <video> de aquecimento; a resolução guardada continua
+     valendo se o usuário reabrir o título. */
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  useEffect(() => {
+    prefetchPanelStream(entry, progressRef.current);
+    return () => {
+      discardPrefetchMedia();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.key]);
   const meta = useTmdbMeta({ key: entry.key, title: entry.name, year: entry.year, kind: entry.kind });
   const displayName = cleanTitle(entry.name).title;
   const year = entry.year ?? meta?.year;

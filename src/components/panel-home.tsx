@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { artUrl } from "@/lib/img";
@@ -355,15 +355,68 @@ export function PanelPosterCard({
      nunca era tentado. */
   useEffect(() => setBroken(false), [img]);
   const pct = typeof progress === "number" ? Math.min(1, Math.max(0, progress)) : undefined;
+  /* tudo55: o 1º clique no card às vezes não navegava (só focava/mostrava
+     o hover) — o ShelfStrip, que envolve a fileira, arrasta com o mouse e
+     começa a rolar com >4px de movimento, então um clique comum (a mão
+     mexe alguns px entre apertar e soltar) rola a fileira e o `click`
+     cai no ancestral comum em vez do botão — ou é engolido de vez
+     (>8px, `swallowClick`). Não há decisão de "dois cliques" no card:
+     o onClick sempre navegou; quem comia o clique era o arrasto.
+     O cartão garante o próprio tap: captura o ponteiro no pointerdown
+     (só mouse/caneta — o toque continua nativo, sem tocar no swipe) e
+     navega no pointerup quando o ponteiro mexeu ≤10px; arrasto de
+     verdade (>10px) continua sem navegar. O onClick vira fallback
+     (teclado, toque e quando a captura falha) e ignora o clique que
+     vem logo após o pointerup já ter navegado. Hover, modal de detalhe
+     (openPanel) e retomada (playUrl) não mudam. */
+  const downPos = useRef<{ x: number; y: number } | null>(null);
+  const tapHandled = useRef(false);
+  const tapTimer = useRef<number | null>(null);
+  const go = () => {
+    if (playUrl) router.push(playUrl);
+    else openPanel(entry);
+  };
+  const onCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "touch") return;
+    downPos.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* sem captura o click nativo continua valendo (fallback abaixo) */
+    }
+  };
+  const onCardPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = downPos.current;
+    downPos.current = null;
+    if (!d || e.pointerType === "touch") return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 10) {
+      tapHandled.current = true;
+      if (tapTimer.current) window.clearTimeout(tapTimer.current);
+      tapTimer.current = window.setTimeout(() => {
+        tapHandled.current = false;
+      }, 350);
+      go();
+    }
+  };
+  const onCardPointerCancel = () => {
+    downPos.current = null;
+  };
+  const onCardClick = () => {
+    if (tapHandled.current) {
+      tapHandled.current = false;
+      return;
+    }
+    go();
+  };
   return (
     <div ref={inViewRef} className="w-[var(--nf-card-w,186px)] shrink-0 snap-start">
       <button
         type="button"
         aria-label={displayName}
-        onClick={() => {
-          if (playUrl) router.push(playUrl);
-          else openPanel(entry);
-        }}
+        onPointerDown={onCardPointerDown}
+        onPointerUp={onCardPointerUp}
+        onPointerCancel={onCardPointerCancel}
+        onClick={onCardClick}
         className={cn(
           "group relative block w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
           "aspect-[2/3] hover:z-10 hover:scale-[1.05] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]",

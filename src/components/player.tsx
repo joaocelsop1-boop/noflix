@@ -47,6 +47,7 @@ import { PanelPosterCard } from "@/components/panel-home";
 import type { TmdbCastMember } from "@/lib/tmdb-types";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { fetchPanelMe, fetchPanelInfo } from "@/lib/panel";
+import { consumeStreamPrefetch } from "@/lib/stream-prefetch";
 import type { Season, Title } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -256,6 +257,11 @@ export function Player({
   const [nativeMode, setNativeMode] = useState(false);
   const [nativeState, setNativeState] = useState<"loading" | "ready" | "none">("loading");
   const [nativeSources, setNativeSources] = useState<NativeSource[]>([]);
+  /** tudo55 (FALHA 1): o primeiro quadro do NativePlayer já foi
+      apresentado — enquanto não, a arte do pai fica por cima do player
+      (abaixo). O "ready" só diz que o stream resolveu; o vídeo ainda
+      pode estar carregando atrás de um <video> preto. */
+  const [firstFrame, setFirstFrame] = useState(false);
   const [quality, setQuality] = useState<Quality>(DEFAULT_QUALITY);
   const [season, setSeason] = useState(initialSeason);
   const [episode, setEpisode] = useState(initialEpisode);
@@ -396,6 +402,14 @@ export function Player({
     setPicked(!needsPick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title.slug]);
+
+  /* tudo55 (FALHA 1): novo play / novo episódio = nova espera pelo 1º
+     quadro — sem o reset, o 2º "Assistir Agora" e o próximo episódio
+     herdavam o firstFrame=true do play anterior e a arte do pai nunca
+     voltava na transição loading → ready. */
+  useEffect(() => {
+    if (picked) setFirstFrame(false);
+  }, [picked, season, episode]);
 
   /* temporadas efetivas: as da página (TMDB/anime) ou as do painel */
   const allSeasons = seasons.length > 0 ? seasons : panelSeasons;
@@ -668,6 +682,37 @@ export function Player({
     setNativeSources([]);
     setPanelError(null);
 
+    /* tudo55: a resolução que o modal já pré-carregou para estes
+       parâmetros (ou null) — o Player reusa em vez de chamar /api/stream
+       de novo. Só vale resolução com sucesso (o módulo já descarta
+       falha/403); sem ela, o fetch normal de cada ramo roda igual a
+       antes, e o "Buscando o stream…" continua aparecendo enquanto o
+       prefetch ainda não completou. Consumo de uso único: "Tentar
+       novamente" (tudo51 K1) sempre re-resolve de verdade. */
+    const usePrefetch = async (params: URLSearchParams) => {
+      const pending = consumeStreamPrefetch(params);
+      if (!pending) return null;
+      const hit = await pending.catch(() => null);
+      if (!hit || hit.status !== 200 || !hit.body) return null;
+      return hit.body;
+    };
+    /* 403 do stream (ramo do painel e ramo TMDB): sessão encerrada ou
+       falta de plano — o gate vive aqui, nunca no prefetch. */
+    const applyStream403 = async (res: Response) => {
+      const data = (await res.json().catch(() => null)) as {
+        reason?: string;
+      } | null;
+      // Sessão única (tudo20): outro aparelho entrou — não é falta de
+      // plano, é sessão encerrada: mostra a mensagem e volta ao login.
+      if (alive && data?.reason === "session-ended") {
+        setSessionEnded(true);
+      } else if (alive && data?.reason === "plan-required") {
+        setPlanBlocked(
+          "Este conteúdo precisa de um plano ativo. Ative um plano para assistir.",
+        );
+      }
+    };
+
     /* painel: o stream vem de /api/stream?panel=1 — sem plano ativo o
        servidor responde 403 plan-required e o gate de plano aparece */
     if (isPanelTitle && title.panel) {
@@ -681,62 +726,69 @@ export function Player({
         params.set("season", String(season));
         params.set("episode", String(episode));
       }
-      void fetch(apiUrl(`/api/stream?${params.toString()}`))
-        .then(async (res) => {
-          if (res.status === 403) {
-            const data = (await res.json().catch(() => null)) as {
-              reason?: string;
-            } | null;
-            // Sessão única (tudo20): outro aparelho entrou — não é falta de
-            // plano, é sessão encerrada: mostra a mensagem e volta ao login.
-            if (alive && data?.reason === "session-ended") {
-              setSessionEnded(true);
-            } else if (alive && data?.reason === "plan-required") {
-              setPlanBlocked(
-                "Este conteúdo precisa de um plano ativo. Ative um plano para assistir.",
-              );
-            }
-            return null;
-          }
-          return res.ok ? res.json() : null;
-        })
-        .then((data: { ok?: boolean; reason?: string; sources?: Array<Record<string, unknown>> } | null) => {
-          if (!alive || !data) return;
-          /* normaliza o que o painel devolve para o NativeSource: o painel
-             marca live como type "m3u8" e o player espera "hls" | "mp4" */
-          const sources: NativeSource[] = (data.sources ?? [])
-            .filter(
-              (entry): entry is Record<string, unknown> =>
-                Boolean(entry) && typeof entry === "object",
-            )
-            .map((entry) => ({
-              url: String(entry.url ?? ""),
-              proxy: typeof entry.proxy === "string" ? entry.proxy : undefined,
-              type: entry.type === "mp4" ? ("mp4" as const) : ("hls" as const),
-              quality: typeof entry.quality === "string" ? entry.quality : undefined,
-              label: typeof entry.label === "string" ? entry.label : "Painel",
-            }))
-            .filter((entry) => entry.url.length > 0);
-          if (data?.ok && sources.length) {
-            setNativeSources(sources);
-            setNativeState("ready");
+      const applyPanelData = (data: {
+        ok?: boolean;
+        reason?: string;
+        sources?: Array<Record<string, unknown>>;
+      } | null) => {
+        if (!alive || !data) return;
+        /* normaliza o que o painel devolve para o NativeSource: o painel
+           marca live como type "m3u8" e o player espera "hls" | "mp4" */
+        const sources: NativeSource[] = (data.sources ?? [])
+          .filter(
+            (entry): entry is Record<string, unknown> =>
+              Boolean(entry) && typeof entry === "object",
+          )
+          .map((entry) => ({
+            url: String(entry.url ?? ""),
+            proxy: typeof entry.proxy === "string" ? entry.proxy : undefined,
+            type: entry.type === "mp4" ? ("mp4" as const) : ("hls" as const),
+            quality: typeof entry.quality === "string" ? entry.quality : undefined,
+            label: typeof entry.label === "string" ? entry.label : "Painel",
+          }))
+          .filter((entry) => entry.url.length > 0);
+        if (data?.ok && sources.length) {
+          setNativeSources(sources);
+          setNativeState("ready");
+        } else {
+          /* mostra o motivo de verdade, não um erro genérico */
+          if (data?.reason === "no-episodes") {
+            setPanelError("Esta série ainda não tem episódios no painel.");
+          } else if (data?.reason === "panel-unavailable") {
+            setPanelError("O painel não respondeu agora — tente novamente em alguns instantes.");
+          } else if (data?.reason === "plan-required") {
+            setPanelError("Este conteúdo precisa de um plano ativo.");
           } else {
-            /* mostra o motivo de verdade, não um erro genérico */
-            if (data?.reason === "no-episodes") {
-              setPanelError("Esta série ainda não tem episódios no painel.");
-            } else if (data?.reason === "panel-unavailable") {
-              setPanelError("O painel não respondeu agora — tente novamente em alguns instantes.");
-            } else if (data?.reason === "plan-required") {
-              setPanelError("Este conteúdo precisa de um plano ativo.");
-            } else {
-              setPanelError("O painel não devolveu um stream para este título agora.");
-            }
-            setNativeState("none");
+            setPanelError("O painel não devolveu um stream para este título agora.");
           }
-        })
-        .catch(() => {
+          setNativeState("none");
+        }
+      };
+      void (async () => {
+        const prefetched = await usePrefetch(params);
+        if (!alive) return;
+        if (prefetched) {
+          applyPanelData(prefetched);
+          return;
+        }
+        try {
+          const res = await fetch(apiUrl(`/api/stream?${params.toString()}`));
+          if (res.status === 403) {
+            await applyStream403(res);
+            return;
+          }
+          const data = res.ok
+            ? ((await res.json()) as {
+                ok?: boolean;
+                reason?: string;
+                sources?: Array<Record<string, unknown>>;
+              } | null)
+            : null;
+          applyPanelData(data);
+        } catch {
           if (alive) setNativeState("none");
-        });
+        }
+      })();
       return () => {
         alive = false;
       };
@@ -755,38 +807,42 @@ export function Player({
       episode: String(episode),
     });
 
-    void fetch(apiUrl(`/api/stream?${params.toString()}`))
-      .then(async (res) => {
+    const applyTmdbData = (data: { ok?: boolean; sources?: NativeSource[] } | null) => {
+      if (!alive) return;
+      const sources = data?.sources ?? [];
+      if (data?.ok && sources.length) {
+        setNativeSources(sources);
+        setNativeState("ready");
+      } else {
+        setNativeState("none");
+      }
+    };
+    void (async () => {
+      const prefetched = await usePrefetch(params);
+      if (!alive) return;
+      if (prefetched) {
+        /* mesmo JSON do servidor nos dois ramos — só muda o tipo aqui */
+        applyTmdbData(
+          prefetched as unknown as { ok?: boolean; sources?: NativeSource[] },
+        );
+        return;
+      }
+      try {
+        const res = await fetch(apiUrl(`/api/stream?${params.toString()}`));
         /* tudo51 (B1): o ramo TMDB de /api/stream agora exige plano — 403
            vira gate (ou sessão encerrada), igual ao ramo do painel. */
         if (res.status === 403) {
-          const data = (await res.json().catch(() => null)) as {
-            reason?: string;
-          } | null;
-          if (alive && data?.reason === "session-ended") {
-            setSessionEnded(true);
-          } else if (alive && data?.reason === "plan-required") {
-            setPlanBlocked(
-              "Este conteúdo precisa de um plano ativo. Ative um plano para assistir.",
-            );
-          }
-          return null;
+          await applyStream403(res);
+          return;
         }
-        return res.ok ? res.json() : null;
-      })
-      .then((data: { ok?: boolean; sources?: NativeSource[] } | null) => {
-        if (!alive) return;
-        const sources = data?.sources ?? [];
-        if (data?.ok && sources.length) {
-          setNativeSources(sources);
-          setNativeState("ready");
-        } else {
-          setNativeState("none");
-        }
-      })
-      .catch(() => {
+        const data = res.ok
+          ? ((await res.json()) as { ok?: boolean; sources?: NativeSource[] } | null)
+          : null;
+        applyTmdbData(data);
+      } catch {
         if (alive) setNativeState("none");
-      });
+      }
+    })();
 
     return () => {
       alive = false;
@@ -1899,19 +1955,39 @@ export function Player({
           escolhido (picked) — antes ele nascia com nativeState "loading"
           mesmo sem nenhuma requisição de stream (picked=false) e o 1º
           clique do "Assistir Agora" ficava preso em "Buscando o stream…"
-          para sempre. */}
-      {picked && nativeActive && nativeState === "loading" && (
-        <div className="absolute inset-0 overflow-hidden">
+          para sempre.
+          tudo55 (FALHA 1): o overlay NÃO desmonta mais no "ready" — ele
+          fica até o 1º quadro (firstFrame), por cima do NativePlayer
+          (z-25, pointer-events-none para os toques passarem). Antes, na
+          virada loading → ready, o <img> daqui desmontava e o do filho
+          remontava do zero — no caminho frio (arte ainda baixando do
+          proxy) a tela ficava preta por segundos. O MESMO <img> fica
+          montado a transição inteira, sem abortar o download. Sem
+          playerPoster (caminho frio: o servidor pula o TMDB e a arte só
+          chega pelos fetches do cliente), o wash em gradiente cobre o
+          preto — nunca tela preta nua — e o <img> aparece por cima quando
+          a arte chega. O texto muda quando o stream já resolveu e só
+          falta o quadro ("Carregando vídeo…"). */}
+      {picked && nativeActive && !planBlocked && (nativeState === "loading" || !firstFrame) && (
+        <div className="pointer-events-none absolute inset-0 z-[25] overflow-hidden">
           {/* tudo25: a imagem grande do filme atrás do spinner — o player
               nasce da imagem, nunca de uma tela preta. */}
+          <div className="absolute inset-0 bg-gradient-to-br from-[#1a1033] via-[#0d1526] to-black" />
           {playerPoster ? (
-            <img src={playerPoster} alt="" aria-hidden className="h-full w-full object-cover" />
+            <img
+              src={playerPoster}
+              alt=""
+              aria-hidden
+              className="absolute inset-0 h-full w-full object-cover"
+            />
           ) : null}
           <div className="absolute inset-0 bg-black/55" />
           <div className="absolute inset-0 grid place-items-center">
             <div className="flex flex-col items-center gap-2.5">
               <span className="h-7 w-7 animate-spin rounded-full border-2 border-white/25 border-t-[var(--nf-accent)]" />
-              <p className="text-[12px] font-medium text-white/55">Buscando o stream…</p>
+              <p className="text-[12px] font-medium text-white/55">
+                {nativeState === "loading" ? "Buscando o stream…" : "Carregando vídeo…"}
+              </p>
             </div>
           </div>
         </div>
@@ -1979,7 +2055,13 @@ export function Player({
                 }
               : undefined
           }
+          /* tudo55 (FALHA 1): o 1º quadro apresentado levanta a arte do pai
+             (overlay acima) — o "ready" sozinho não levanta. */
+          onFirstFrame={() => setFirstFrame(true)}
           onError={() => {
+            /* tudo55 (FALHA 1): sem 1º quadro, a arte do pai não pode
+               continuar por cima — é a tela de erro que tem que aparecer. */
+            setFirstFrame(true);
             /* títulos do painel não têm embed de reserva (tmdbId 0) — fica
                no player próprio e o NativePlayer mostra o "Tentar novamente" */
             if (isPanelTitle) {
@@ -2598,13 +2680,16 @@ export function Player({
           )}
         </AnimatePresence>
 
-        {/* wordmark while the stream boots — tudo54: some quando o player
-            próprio já está no ar (nativeState "ready"); para títulos do
-            painel o `playing` (telemetria dos embeds) nunca vira true e o
-            logo ficava sobre o vídeo a reprodução inteira, inclusive no
-            quadro escuro do boot. */}
+        {/* wordmark while the stream boots — tudo55 (FALHA 1): o tudo54 só
+            escondia o logo no "ready", mas a resolução do stream leva
+            segundos no caminho frio (herói, /play direto, 2º clique) e o
+            logo ficava sobre a tela preta o tempo todo — era o "quadro
+            preto com logo" do teste ao vivo. Agora some em todo o fluxo
+            de play nativo (picked + nativeActive, loading OU ready); o
+            `playing` (telemetria dos embeds) continua valendo no caminho
+            de embed, onde o logo só aparece com o vídeo pausado. */}
         <AnimatePresence>
-          {!playing && !(picked && nativeActive && nativeState === "ready") && (
+          {!playing && !(picked && nativeActive) && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

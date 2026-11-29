@@ -1822,6 +1822,9 @@ switch ($action) {
             // Sessão única (tudo20): este login invalida qualquer sessão
             // antiga da mesma conta (outro aparelho).
             $_SESSION['session_token'] = mint_session_token($pdo, (int)$loginUser['id']);
+            // tudo55: login persistente — emite o token lembrar-de-mim
+            // (cookie de 30 dias) para esta sessão.
+            mint_remember_token($pdo, (int)$loginUser['id'], $_SESSION['session_token']);
             unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
             $loginPayload = api_public_user($pdo, $loginUser);
             $loginCanWatch = user_can_watch($loginUser);
@@ -1852,6 +1855,10 @@ switch ($action) {
         $loUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
         $loToken = (string)($_SESSION['session_token'] ?? '');
         if ($loUserId > 0) revoke_session_token($pdo, $loUserId, $loToken);
+        // tudo55: apaga o cookie lembrar-de-mim do navegador — o token no
+        // banco já morreu em revoke_session_token(). Sem isso o próximo
+        // `me` restauraria a sessão que o usuário acabou de encerrar.
+        clear_remember_cookie();
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
@@ -1932,6 +1939,9 @@ switch ($action) {
         $_SESSION['user_email'] = $regEmail;
         $_SESSION['user_role'] = 'client';
         $_SESSION['session_token'] = mint_session_token($pdo, (int)$newId);
+        // tudo55: login persistente — emite o token lembrar-de-mim
+        // (cookie de 30 dias) para esta sessão.
+        mint_remember_token($pdo, (int)$newId, $_SESSION['session_token']);
         unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
         $regPayload = api_public_user($pdo, $newUser);
         $regCanWatch = user_can_watch($newUser);
