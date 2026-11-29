@@ -302,7 +302,11 @@ function mp_create_pix($token, $amount, $email, $description, $externalRef) {
         $msg = $data['message'] ?? ('Mercado Pago respondeu HTTP ' . $code);
         return ['error' => true, 'message' => 'Mercado Pago: ' . $msg];
     }
-    return ['error' => false, 'data' => $data['point_of_interaction']['transaction_data']];
+    // tudo42: devolve também o id do pagamento (charge_id) — a confirmação
+    // automática precisa dele para consultar o status depois.
+    $tx = $data['point_of_interaction']['transaction_data'];
+    $tx['charge_id'] = (string)($data['id'] ?? '');
+    return ['error' => false, 'data' => $tx];
 }
 
 // ---------- HTTP genérico p/ gateways (LynxPix / Efí / Asaas) ----------
@@ -452,6 +456,318 @@ function asaas_create_pix($apiKey, $sandbox, $amount, $email, $name, $descriptio
     ]];
 }
 
+// ---------- NuPay (Nubank): pagamento no app ----------
+// API NuPay for Business (SpinPay): base sandbox
+// https://sandbox-api.spinpay.com.br, produção https://api.spinpay.com.br.
+// Auth: X-Merchant-Key + X-Merchant-Token. POST /v1/checkouts/payments
+// cria o pagamento (status WAITING_PAYMENT_METHOD) e devolve paymentUrl
+// (link p/ o cliente autorizar no app Nubank) + pspReferenceId.
+// O cliente paga no app; a confirmação é por consulta de status
+// (GET /v1/checkouts/payments/{pspReferenceId}/status → COMPLETED).
+// O shopper EXIGE CPF (document) — o checkout pede o CPF quando o
+// gateway é NuPay. amount.value é em REAIS (decimal), não centavos.
+function nupay_create_payment($settings, $amount, $user, $document, $description, $extRef) {
+    $key = trim($settings['nupay_merchant_key'] ?? '');
+    $tok = trim($settings['nupay_merchant_token'] ?? '');
+    if ($key === '' || $tok === '') return ['error' => true, 'message' => 'NuPay: Merchant Key ou Merchant Token não configurados no admin (aba Pagamentos).'];
+    $cpf = preg_replace('/\D+/', '', (string)$document);
+    if (strlen($cpf) !== 11) return ['error' => true, 'message' => 'NuPay: informe um CPF válido (11 dígitos) para pagar.'];
+    $base = !empty($settings['nupay_sandbox']) ? 'https://sandbox-api.spinpay.com.br' : 'https://api.spinpay.com.br';
+    $name = trim((string)($user['name'] ?? ''));
+    $parts = preg_split('/\s+/', $name, -1, PREG_SPLIT_NO_EMPTY);
+    $first = $parts[0] ?? 'Cliente';
+    $last = count($parts) > 1 ? implode(' ', array_slice($parts, 1)) : $first;
+    $phone = preg_replace('/\D+/', '', (string)($user['whatsapp'] ?? ''));
+    if (strlen($phone) > 11 && substr($phone, 0, 2) === '55') $phone = substr($phone, 2);
+    $body = [
+        'merchantOrderReference' => $extRef,
+        'transactionId' => $extRef . '-' . bin2hex(random_bytes(4)),
+        'referenceId' => $extRef . '-' . bin2hex(random_bytes(6)),
+        'merchantName' => 'CinePlus',
+        'storeName' => 'CinePlus',
+        'amount' => ['value' => (float)$amount, 'currency' => 'BRL'],
+        'delayToAutoCancel' => 30,
+        'paymentMethod' => ['type' => 'nupay', 'authorizationType' => 'manually_authorized'],
+        // Sem returnUrl/cancelUrl: o cliente volta pelo próprio app e a
+        // tela de planos continua conferindo o status (polling). URLs
+        // vazias seriam rejeitadas pela validação da NuPay.
+        'shopper' => [
+            'reference' => (string)($user['id'] ?? ''),
+            'firstName' => mb_substr($first, 0, 60),
+            'lastName' => mb_substr($last, 0, 60),
+            'document' => $cpf,
+            'documentType' => 'CPF',
+            'email' => (string)($user['email'] ?? ''),
+            'phone' => ['country' => '55', 'number' => $phone],
+            'locale' => 'pt-BR',
+        ],
+        'items' => [[
+            'id' => (string)$extRef,
+            'description' => mb_substr($description, 0, 140),
+            'value' => (float)$amount,
+            'quantity' => 1,
+            'discount' => 0,
+            'taxAmount' => 0,
+            'amountExcludingTax' => (float)$amount,
+            'amountIncludingTax' => (float)$amount,
+        ]],
+    ];
+    $r = gw_http($base . '/v1/checkouts/payments', 'POST', [
+        'X-Merchant-Key: ' . $key,
+        'X-Merchant-Token: ' . $tok,
+        'Content-Type: application/json',
+        'Accept: application/json',
+    ], $body);
+    if ($r['error']) return ['error' => true, 'message' => 'NuPay: ' . $r['message']];
+    if ($r['code'] === 401) return ['error' => true, 'message' => 'NuPay: Merchant Key ou Token inválidos (ou do ambiente errado — sandbox x produção).'];
+    if ($r['code'] < 200 || $r['code'] >= 300 || empty($r['data']['pspReferenceId'])) {
+        $d = $r['data'];
+        $m = (string)(($d['message'] ?? $d['error'] ?? ''));
+        return ['error' => true, 'message' => 'NuPay recusou (HTTP ' . $r['code'] . ')' . ($m !== '' ? ': ' . mb_substr($m, 0, 140) : '.')];
+    }
+    return ['error' => false, 'data' => [
+        'payment_url' => (string)($r['data']['paymentUrl'] ?? ''),
+        'psp_reference_id' => (string)$r['data']['pspReferenceId'],
+        'charge_id' => (string)$r['data']['pspReferenceId'],
+    ]];
+}
+
+// ---------- InfinityPay: cobrança Pix ----------
+// API https://app.infinitypay.inf.br/api/v1 — OAuth2 client_credentials.
+// POST /oauth/token {grant_type, client_id, client_secret} → access_token.
+// POST /cobrancas {amount_cents, description} (+ Idempotency-Key) → Charge
+// {id, qr_code (copia e cola Pix), status}. GET /cobrancas/{id} → status
+// ('paid' = pago). A chave é de Teste ou Produção (o modo vem da chave).
+function infinitypay_token($settings) {
+    $cid = trim($settings['infinity_client_id'] ?? '');
+    $csec = trim($settings['infinity_client_secret'] ?? '');
+    if ($cid === '' || $csec === '') return ['error' => true, 'message' => 'InfinityPay: client_id ou client_secret não configurados no admin (aba Pagamentos).'];
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, 'https://app.infinitypay.inf.br/oauth/token');
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query(['grant_type' => 'client_credentials', 'client_id' => $cid, 'client_secret' => $csec]));
+    $resp = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    if ($err || $resp === false) return ['error' => true, 'message' => 'InfinityPay: sem resposta.'];
+    $data = json_decode($resp, true);
+    if ($code >= 400 || empty($data['access_token'])) {
+        return ['error' => true, 'message' => 'InfinityPay: não autenticou (HTTP ' . $code . '). Confira client_id e client_secret.'];
+    }
+    return ['error' => false, 'token' => (string)$data['access_token']];
+}
+
+function infinitypay_create_pix($settings, $amount, $description, $orderId) {
+    $t = infinitypay_token($settings);
+    if ($t['error']) return $t;
+    $r = gw_http('https://app.infinitypay.inf.br/api/v1/cobrancas', 'POST', [
+        'Authorization: Bearer ' . $t['token'],
+        'Content-Type: application/json',
+        'Accept: application/json',
+        'Idempotency-Key: cineplus-order-' . $orderId,
+    ], ['amount_cents' => (int)round((float)$amount * 100), 'description' => mb_substr($description, 0, 255)]);
+    if ($r['error']) return ['error' => true, 'message' => 'InfinityPay: ' . $r['message']];
+    if ($r['code'] < 200 || $r['code'] >= 300 || empty($r['data']['id']) || empty($r['data']['qr_code'])) {
+        $d = $r['data'];
+        $m = (string)(($d['message'] ?? $d['error'] ?? ''));
+        return ['error' => true, 'message' => 'InfinityPay recusou (HTTP ' . $r['code'] . ')' . ($m !== '' ? ': ' . mb_substr($m, 0, 140) : '.')];
+    }
+    return ['error' => false, 'data' => [
+        'qr_code' => (string)$r['data']['qr_code'],
+        'qr_code_base64' => '',
+        'charge_id' => (string)$r['data']['id'],
+    ]];
+}
+
+// ---------- PagBank (PagSeguro): pedido Pix ----------
+// API Orders: base sandbox https://sandbox.api.pagseguro.com, produção
+// https://api.pagseguro.com. Auth: Bearer <token> (portal do desenvolvedor
+// PagBank). POST /orders {reference_id, customer {name, email, tax_id
+// (CPF só números)}, items [{name, quantity, unit_amount (centavos)}],
+// charges [{reference_id, amount {value (centavos), currency BRL},
+// payment_method {type: "PIX"}}]} → pedido ORDE_xxx + charges[0].id
+// (CHAR_xxx). QR: GET /charges/{id}/qrcodes → [{text (copia e cola),
+// links [{rel "QRCODE.PNG", href (imagem)}]}]. Status: GET /orders/{id}
+// → status ou charges[].status === 'PAID'. O cliente precisa do CPF
+// (tax_id) — o checkout pede quando o gateway é PagBank (igual ao NuPay).
+// O token de produção exige HOMOLOGAÇÃO no PagBank (sandbox → homologar →
+// produção); sem ela o token de produção não existe.
+function pagbank_create_pix($settings, $amount, $user, $document, $description, $extRef) {
+    $tok = trim($settings['pagbank_token'] ?? '');
+    if ($tok === '') return ['error' => true, 'message' => 'PagBank: token de API não configurado no admin (aba Pagamentos).'];
+    $cpf = preg_replace('/\D+/', '', (string)$document);
+    if (strlen($cpf) !== 11) return ['error' => true, 'message' => 'PagBank: informe um CPF válido (11 dígitos) para pagar.'];
+    $base = !empty($settings['pagbank_sandbox']) ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
+    $h = ['Authorization: Bearer ' . $tok, 'Content-Type: application/json', 'Accept: application/json'];
+    $cents = (int)round((float)$amount * 100);
+    $body = [
+        'reference_id' => $extRef,
+        'customer' => [
+            'name' => mb_substr(trim((string)($user['name'] ?? 'Cliente')), 0, 70),
+            'email' => (string)($user['email'] ?? ''),
+            'tax_id' => $cpf,
+        ],
+        'items' => [[
+            'name' => mb_substr($description, 0, 100),
+            'quantity' => 1,
+            'unit_amount' => $cents,
+        ]],
+        'charges' => [[
+            'reference_id' => $extRef,
+            'amount' => ['value' => $cents, 'currency' => 'BRL'],
+            'payment_method' => ['type' => 'PIX'],
+        ]],
+    ];
+    $r = gw_http($base . '/orders', 'POST', $h, $body);
+    if ($r['error']) return ['error' => true, 'message' => 'PagBank: ' . $r['message']];
+    if ($r['code'] === 401) return ['error' => true, 'message' => 'PagBank: token inválido ou expirado. Gere um novo no portal do desenvolvedor PagBank.'];
+    $d = $r['data'];
+    $orderId = (string)($d['id'] ?? '');
+    $chargeId = (string)($d['charges'][0]['id'] ?? '');
+    if ($r['code'] < 200 || $r['code'] >= 300 || $orderId === '' || $chargeId === '') {
+        $m = (string)(($d['error_messages'][0]['description'] ?? $d['message'] ?? ''));
+        return ['error' => true, 'message' => 'PagBank recusou (HTTP ' . $r['code'] . ')' . ($m !== '' ? ': ' . mb_substr($m, 0, 140) : '.')];
+    }
+    // QR Code do Pix: GET /charges/{id}/qrcodes → text (copia e cola) +
+    // link da imagem (QRCODE.PNG). Sem imagem, o front gera o QR a partir
+    // do código (o copia e cola continua funcionando).
+    $qr = gw_http($base . '/charges/' . rawurlencode($chargeId) . '/qrcodes', 'GET', $h);
+    $text = '';
+    $img = '';
+    if (!$qr['error'] && $qr['code'] >= 200 && $qr['code'] < 300) {
+        $list = is_array($qr['data']) ? $qr['data'] : [];
+        $first = $list[0] ?? [];
+        $text = (string)($first['text'] ?? '');
+        foreach ((array)($first['links'] ?? []) as $lnk) {
+            if (stripos((string)($lnk['rel'] ?? ''), 'PNG') !== false && !empty($lnk['href'])) { $img = (string)$lnk['href']; break; }
+        }
+    }
+    if ($text === '') return ['error' => true, 'message' => 'PagBank: pedido criado, mas o QR Code não voltou. Tente de novo.'];
+    return ['error' => false, 'data' => [
+        'qr_code' => $text,
+        'qr_code_base64' => $img,
+        'charge_id' => $orderId,
+    ]];
+}
+
+// ---------- tudo42: confirmação automática ----------
+// O app pergunta o status do pedido a cada 5s (order_status). Até o tudo42
+// isso só lia o banco — o plano só ativava quando o admin aprovava na mão
+// (aba Vendas & Pix), mesmo nos gateways "automáticos". Agora, quando o
+// pedido está pendente e tem a referência do gateway (gateway_ref), o
+// servidor pergunta AO GATEWAY se a cobrança foi paga e, se sim, aprova e
+// ativa o plano sozinho. É seguro contra webhook falso: o servidor confere
+// direto no gateway com as credenciais do admin, não aceita aviso de fora.
+// A checagem é no máximo 1x a cada 15s por pedido (gateway_checked_at).
+function gateway_paid_status($gw, $settings, $ref) {
+    if ($ref === '') return false;
+    if ($gw === 'mp') {
+        $tok = trim($settings['mp_access_token'] ?? '');
+        if ($tok === '') return false;
+        $r = gw_http('https://api.mercadopago.com/v1/payments/' . rawurlencode($ref), 'GET', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json']);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        return ($r['data']['status'] ?? '') === 'approved';
+    }
+    if ($gw === 'lynx') {
+        $key = trim($settings['lynx_api_key'] ?? '');
+        if ($key === '') return false;
+        $r = gw_http('https://lynxpix.cc/api/v1/pixQrCode/check?id=' . rawurlencode($ref), 'GET', ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json']);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        $d = $r['data']['data'] ?? $r['data'];
+        $st = strtolower((string)($d['status'] ?? ''));
+        return in_array($st, ['paid', 'approved', 'completed', 'confirmed', 'received', 'concluida'], true);
+    }
+    if ($gw === 'efi') {
+        $cid = trim($settings['efi_client_id'] ?? '');
+        $csec = trim($settings['efi_client_secret'] ?? '');
+        if ($cid === '' || $csec === '') return false;
+        $cert = trim($settings['efi_cert_path'] ?? '');
+        $base = 'https://api.efipay.com.br';
+        $tok = gw_http($base . '/oauth/token', 'POST', [
+            'Authorization: Basic ' . base64_encode($cid . ':' . $csec),
+            'Content-Type: application/json',
+        ], ['grant_type' => 'client_credentials'], $cert);
+        if ($tok['error'] || $tok['code'] >= 400 || empty($tok['data']['access_token'])) return false;
+        $r = gw_http($base . '/v2/cob/' . rawurlencode($ref), 'GET', [
+            'Authorization: Bearer ' . $tok['data']['access_token'],
+            'Content-Type: application/json',
+        ], null, $cert);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        return ($r['data']['status'] ?? '') === 'CONCLUIDA';
+    }
+    if ($gw === 'asaas') {
+        $key = trim($settings['asaas_api_key'] ?? '');
+        if ($key === '') return false;
+        $base = !empty($settings['asaas_sandbox']) ? 'https://api-sandbox.asaas.com' : 'https://api.asaas.com';
+        $r = gw_http($base . '/v3/payments/' . rawurlencode($ref), 'GET', ['access_token: ' . $key, 'Content-Type: application/json']);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        return in_array((string)($r['data']['status'] ?? ''), ['RECEIVED', 'CONFIRMED'], true);
+    }
+    if ($gw === 'nupay') {
+        $key = trim($settings['nupay_merchant_key'] ?? '');
+        $tok = trim($settings['nupay_merchant_token'] ?? '');
+        if ($key === '' || $tok === '') return false;
+        $base = !empty($settings['nupay_sandbox']) ? 'https://sandbox-api.spinpay.com.br' : 'https://api.spinpay.com.br';
+        $r = gw_http($base . '/v1/checkouts/payments/' . rawurlencode($ref) . '/status', 'GET', [
+            'X-Merchant-Key: ' . $key,
+            'X-Merchant-Token: ' . $tok,
+            'Accept: application/json',
+        ]);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        return ($r['data']['status'] ?? '') === 'COMPLETED';
+    }
+    if ($gw === 'infinity') {
+        $t = infinitypay_token($settings);
+        if ($t['error']) return false;
+        $r = gw_http('https://app.infinitypay.inf.br/api/v1/cobrancas/' . rawurlencode($ref), 'GET', [
+            'Authorization: Bearer ' . $t['token'],
+            'Accept: application/json',
+        ]);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        return ($r['data']['status'] ?? '') === 'paid';
+    }
+    if ($gw === 'pagbank') {
+        $tok = trim($settings['pagbank_token'] ?? '');
+        if ($tok === '') return false;
+        $base = !empty($settings['pagbank_sandbox']) ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
+        $r = gw_http($base . '/orders/' . rawurlencode($ref), 'GET', ['Authorization: Bearer ' . $tok, 'Accept: application/json']);
+        if ($r['error'] || $r['code'] >= 400) return false;
+        if (($r['data']['status'] ?? '') === 'PAID') return true;
+        foreach ((array)($r['data']['charges'] ?? []) as $ch) {
+            if (($ch['status'] ?? '') === 'PAID') return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+// Aprova o pedido e ativa o plano — MESMA lógica da aprovação manual do
+// admin (admin.php approve_order): pedido approved, usuário active com
+// plan_id + expires_at estendido, comissão do afiliado. Só aprova pedido
+// pendente (idempotente: chamar 2x não duplica nada).
+function approve_order_auto($pdo, $order, $settings) {
+    if (($order['status'] ?? '') !== 'pending') return false;
+    $stmt = $pdo->prepare("SELECT o.*, p.duration_days FROM orders o JOIN plans p ON p.id = o.plan_id WHERE o.id = ?");
+    $stmt->execute([(int)$order['id']]);
+    $full = $stmt->fetch();
+    if (!$full || $full['status'] !== 'pending') return false;
+    $pdo->prepare("UPDATE orders SET status = 'approved', approved_at = NOW() WHERE id = ?")->execute([(int)$full['id']]);
+    $pdo->prepare("UPDATE users SET status = 'active', plan_id = ?, expires_at = DATE_ADD(GREATEST(NOW(), COALESCE(expires_at, NOW())), INTERVAL ? DAY) WHERE id = ?")->execute([(int)$full['plan_id'], (int)$full['duration_days'], (int)$full['user_id']]);
+    $userStmt = $pdo->prepare("SELECT referred_by FROM users WHERE id = ?");
+    $userStmt->execute([(int)$full['user_id']]);
+    $referrerId = $userStmt->fetchColumn();
+    if ($referrerId) {
+        $pct = floatval($settings['affiliate_percent'] ?? 10);
+        $commission = (float)$full['amount'] * ($pct / 100);
+        $pdo->prepare("INSERT INTO commissions (order_id, affiliate_id, referred_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")->execute([(int)$full['id'], (int)$referrerId, (int)$full['user_id'], $commission]);
+    }
+    return true;
+}
+
 // ---------- ações ----------
 switch ($action) {
     case 'test_connection':
@@ -597,8 +913,11 @@ switch ($action) {
         // para manual (comportamento antigo); os outros sem credencial
         // devolvem erro legível — nunca caem em silêncio para o manual.
         $gw = (string)($settings['payment_gateway'] ?? 'mp');
-        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual'], true)) $gw = 'mp';
+        if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'pagbank'], true)) $gw = 'mp';
         if ($gw === 'mp' && empty($settings['mp_access_token'])) $gw = 'manual';
+        // CPF do checkout — NuPay e PagBank exigem (shopper.document /
+        // tax_id). Os outros gateways ignoram.
+        $document = trim((string)api_post_field('document', ''));
         // "Gerar novo Pix": o usuário pediu um QR novo — pula o reaproveitamento
         // do pedido pendente e chama o gateway de novo (sem isso o botão
         // devolvia o QR antigo, que podia ser de outra configuração).
@@ -606,15 +925,18 @@ switch ($action) {
         // Reaproveita pedido pendente recente do MESMO plano e MESMO
         // gateway (evita duplicar QR). Pedido manual não tem QR, então
         // não entra aqui — cada clique gera um pedido novo p/ aprovar.
+        // NuPay não tem QR: reaproveita pelo payment_url.
         $stmt = $pdo->prepare("SELECT * FROM orders WHERE user_id = ? AND plan_id = ? AND status = 'pending' AND gateway = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 30 MINUTE) ORDER BY id DESC LIMIT 1");
         $stmt->execute([$user['id'], $planId, $gw]);
         $existing = $stmt->fetch();
-        if (!$forceNew && $existing && !empty($existing['pix_code'])) {
+        $reusable = $existing && ($gw === 'nupay' ? !empty($existing['payment_url']) : !empty($existing['pix_code']));
+        if (!$forceNew && $reusable) {
             echo json_encode([
                 'success' => true, 'ok' => true, 'mode' => $gw, 'order_id' => (int)$existing['id'],
                 'amount' => (float)$existing['amount'], 'plan_name' => $plan['name'],
                 'qr_code' => $existing['pix_code'], 'qr_code_base64' => $existing['pix_qr_url'] ?: null,
                 'pix_code' => $existing['pix_code'], 'pix_qr_url' => $existing['pix_qr_url'] ?: null,
+                'payment_url' => $existing['payment_url'] ?? null,
                 'pix_key' => ($settings['pix_key'] ?? '') ?: null,
                 'pix_fixed_code' => ($settings['pix_fixed_code'] ?? '') ?: null,
                 'pix_fixed_qr' => ($settings['pix_fixed_qr'] ?? '') ?: null,
@@ -647,6 +969,12 @@ switch ($action) {
             $res = lynx_create_pix(($settings['lynx_api_key'] ?? ''), (float)$plan['price'], $desc, ['order_id' => $orderId, 'user_id' => (int)$user['id']]);
         } elseif ($gw === 'efi') {
             $res = efi_create_pix($settings, (float)$plan['price'], $desc);
+        } elseif ($gw === 'nupay') {
+            $res = nupay_create_payment($settings, (float)$plan['price'], $user, $document, $desc, $extRef);
+        } elseif ($gw === 'infinity') {
+            $res = infinitypay_create_pix($settings, (float)$plan['price'], $desc, $orderId);
+        } elseif ($gw === 'pagbank') {
+            $res = pagbank_create_pix($settings, (float)$plan['price'], $user, $document, $desc, $extRef);
         } else { // asaas
             $res = asaas_create_pix(($settings['asaas_api_key'] ?? ''), !empty($settings['asaas_sandbox']), (float)$plan['price'], $user['email'], (string)($user['name'] ?? ''), $desc, $extRef);
         }
@@ -659,12 +987,18 @@ switch ($action) {
         }
         $qrCode = $res['data']['qr_code'] ?? '';
         $qrB64 = $res['data']['qr_code_base64'] ?? '';
-        $pdo->prepare("UPDATE orders SET pix_code = ?, pix_qr_url = ? WHERE id = ?")->execute([$qrCode, $qrB64, $orderId]);
+        // tudo42: guarda a referência do gateway (id da cobrança/pagamento)
+        // e o link de pagamento (NuPay) — é com a referência que o
+        // order_status confere se foi pago e ativa o plano sozinho.
+        $gwRef = (string)($res['data']['charge_id'] ?? '');
+        $payUrl = (string)($res['data']['payment_url'] ?? '');
+        $pdo->prepare("UPDATE orders SET pix_code = ?, pix_qr_url = ?, gateway_ref = ?, payment_url = ? WHERE id = ?")->execute([$qrCode, $qrB64, $gwRef, $payUrl, $orderId]);
         echo json_encode([
             'success' => true, 'ok' => true, 'mode' => $gw, 'order_id' => $orderId,
             'amount' => (float)$plan['price'], 'plan_name' => $plan['name'],
             'qr_code' => $qrCode, 'qr_code_base64' => $qrB64 ?: null,
             'pix_code' => $qrCode, 'pix_qr_url' => $qrB64 ?: null,
+            'payment_url' => $payUrl ?: null,
             'pix_key' => null,
             'pix_fixed_code' => null, 'pix_fixed_qr' => null, 'pix_beneficiary' => null,
         ]);
@@ -677,7 +1011,7 @@ switch ($action) {
         api_require_admin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') api_error('Método inválido.', 405);
         $gwT = trim((string)api_post_field('gateway', (string)($settings['payment_gateway'] ?? 'mp')));
-        if (!in_array($gwT, ['mp', 'lynx', 'efi', 'asaas', 'manual'], true)) $gwT = 'mp';
+        if (!in_array($gwT, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'pagbank'], true)) $gwT = 'mp';
         // Permite testar os valores DIGITADOS no formulário (ainda não
         // salvos): o admin cola a chave, testa, e só depois salva.
         $tok = function ($key) use ($settings) {
@@ -728,6 +1062,39 @@ switch ($action) {
                 break;
             }
             echo json_encode(['ok' => true, 'message' => 'Credenciais da Efí válidas.']);
+            break;
+        }
+        if ($gwT === 'nupay') {
+            $k = $tok('nupay_merchant_key');
+            $t = $tok('nupay_merchant_token');
+            if ($k === '' || $t === '') { echo json_encode(['ok' => false, 'error' => 'Cole a Merchant Key e o Merchant Token do NuPay.']); break; }
+            $sandbox = api_post_field('nupay_sandbox', '') !== '' ? (bool)api_post_field('nupay_sandbox') : !empty($settings['nupay_sandbox']);
+            $base = $sandbox ? 'https://sandbox-api.spinpay.com.br' : 'https://api.spinpay.com.br';
+            $r = gw_http($base . '/v1/checkouts/payment-methods', 'GET', ['X-Merchant-Key: ' . $k, 'X-Merchant-Token: ' . $t, 'Accept: application/json']);
+            if ($r['error']) { echo json_encode(['ok' => false, 'error' => 'NuPay sem resposta.']); break; }
+            if ($r['code'] === 401) { echo json_encode(['ok' => false, 'error' => 'Merchant Key ou Token inválidos — confira se são do ambiente certo (sandbox x produção).']); break; }
+            echo json_encode(['ok' => true, 'message' => 'Credenciais do NuPay válidas (' . ($sandbox ? 'sandbox' : 'produção') . '). O cliente vai autorizar no app Nubank.']);
+            break;
+        }
+        if ($gwT === 'infinity') {
+            $cid = $tok('infinity_client_id');
+            $csec = $tok('infinity_client_secret');
+            if ($cid === '' || $csec === '') { echo json_encode(['ok' => false, 'error' => 'Cole o client_id e o client_secret do InfinityPay.']); break; }
+            $t = infinitypay_token(array_merge($settings, ['infinity_client_id' => $cid, 'infinity_client_secret' => $csec]));
+            echo json_encode($t['error']
+                ? ['ok' => false, 'error' => $t['message']]
+                : ['ok' => true, 'message' => 'Credenciais do InfinityPay válidas. O Pix vai gerar o QR de verdade.']);
+            break;
+        }
+        if ($gwT === 'pagbank') {
+            $t = $tok('pagbank_token');
+            if ($t === '') { echo json_encode(['ok' => false, 'error' => 'Cole o token de API do PagBank.']); break; }
+            $sandbox = api_post_field('pagbank_sandbox', '') !== '' ? (bool)api_post_field('pagbank_sandbox') : !empty($settings['pagbank_sandbox']);
+            $base = $sandbox ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
+            $r = gw_http($base . '/balance', 'GET', ['Authorization: Bearer ' . $t, 'Accept: application/json']);
+            if ($r['error']) { echo json_encode(['ok' => false, 'error' => 'PagBank sem resposta.']); break; }
+            if ($r['code'] === 401) { echo json_encode(['ok' => false, 'error' => 'Token inválido ou expirado. Gere um novo no portal do desenvolvedor PagBank.']); break; }
+            echo json_encode(['ok' => true, 'message' => 'Token do PagBank válido (' . ($sandbox ? 'sandbox' : 'produção') . ').']);
             break;
         }
         // asaas
@@ -875,10 +1242,25 @@ switch ($action) {
         $user = current_user($pdo);
         if (!$user) api_error('Login necessário.', 401);
         $orderId = intval($_GET['order_id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT status FROM orders WHERE id = ? AND user_id = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM orders WHERE id = ? AND user_id = ? LIMIT 1");
         $stmt->execute([$orderId, $user['id']]);
-        $st = $stmt->fetchColumn();
-        echo json_encode(['success' => true, 'status' => $st ?: 'not_found']);
+        $ord = $stmt->fetch();
+        if (!$ord) { echo json_encode(['success' => true, 'status' => 'not_found']); break; }
+        // tudo42: confirmação automática. Pedido pendente com referência do
+        // gateway → pergunta ao gateway (no máximo 1x a cada 15s) se foi
+        // pago; se sim, aprova e ativa o plano sozinho.
+        if ($ord['status'] === 'pending' && !empty($ord['gateway_ref']) && in_array($ord['gateway'], ['mp', 'lynx', 'efi', 'asaas', 'nupay', 'infinity', 'pagbank'], true)) {
+            $last = $ord['gateway_checked_at'] ?? null;
+            $due = !$last || (time() - strtotime((string)$last)) >= 15;
+            if ($due) {
+                $pdo->prepare("UPDATE orders SET gateway_checked_at = NOW() WHERE id = ?")->execute([$orderId]);
+                if (gateway_paid_status($ord['gateway'], $settings, (string)$ord['gateway_ref'])) {
+                    approve_order_auto($pdo, $ord, $settings);
+                    $ord['status'] = 'approved';
+                }
+            }
+        }
+        echo json_encode(['success' => true, 'status' => $ord['status']]);
         break;
 
     // ---------- actions NOFLIX (JSON; não alteram as actions existentes) ----------
@@ -903,6 +1285,9 @@ switch ($action) {
             // "Avisar que não funcionou" na tela de erro de reprodução só
             // quando o dono configurou token + chat ID no admin.
             'reportBroken' => trim((string)($settings['telegram_notify_token'] ?? '')) !== '' && trim((string)($settings['telegram_notify_chat_id'] ?? '')) !== '',
+            // tudo42: gateway de pagamento ativo — o checkout pede o CPF
+            // quando é NuPay ou PagBank (os dois exigem o CPF do cliente).
+            'paymentGateway' => (string)($settings['payment_gateway'] ?? 'mp'),
         ]);
         break;
 

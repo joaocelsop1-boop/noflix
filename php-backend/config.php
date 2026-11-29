@@ -60,6 +60,19 @@ function get_settings($pdo) {
         'efi_sandbox' => 0,
         'asaas_api_key' => '',
         'asaas_sandbox' => 0,
+        // tudo42: NuPay (Nubank) + InfinityPay. As chaves são coladas pelo
+        // dono na aba Pagamentos. nupay_sandbox: 1 = sandbox (chaves de
+        // teste), 0 = produção. InfinityPay não tem toggle: o modo (Teste
+        // ou Produção) vem da própria chave criada no painel deles.
+        'nupay_merchant_key' => '',
+        'nupay_merchant_token' => '',
+        'nupay_sandbox' => 0,
+        'infinity_client_id' => '',
+        'infinity_client_secret' => '',
+        // tudo42: PagBank (PagSeguro) — token de API + ambiente. O token de
+        // produção exige homologação no PagBank.
+        'pagbank_token' => '',
+        'pagbank_sandbox' => 0,
         // Suporte: contato mostrado no botão "Suporte" do app (menu da
         // conta e rodapé). Vazios = botão não aparece. O admin preenche
         // na aba Servidor Sigma, seção Suporte.
@@ -103,6 +116,15 @@ function ensure_payment_columns($pdo) {
         'efi_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
         'asaas_api_key' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'asaas_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
+        // tudo42: NuPay + InfinityPay.
+        'nupay_merchant_key' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'nupay_merchant_token' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'nupay_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
+        'infinity_client_id' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'infinity_client_secret' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        // tudo42: PagBank.
+        'pagbank_token' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'pagbank_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
         'support_whatsapp' => "VARCHAR(30) NOT NULL DEFAULT ''",
         'support_telegram' => "VARCHAR(100) NOT NULL DEFAULT ''",
         // tudo29: bot do Telegram que avisa o dono quando um título não
@@ -117,6 +139,18 @@ function ensure_payment_columns($pdo) {
         }
         $gw = $pdo->query("SHOW COLUMNS FROM orders LIKE 'gateway'")->fetch();
         if (!$gw) $pdo->exec("ALTER TABLE orders ADD COLUMN gateway VARCHAR(20) NOT NULL DEFAULT ''");
+        // tudo42: confirmação automática — gateway_ref é o id da cobrança
+        // no gateway (p/ consultar se foi pago); payment_url é o link do
+        // NuPay; gateway_checked_at limita a checagem a 1x a cada 15s.
+        $ordCols = [
+            'gateway_ref' => "VARCHAR(100) NOT NULL DEFAULT ''",
+            'payment_url' => "TEXT NOT NULL",
+            'gateway_checked_at' => "DATETIME NULL",
+        ];
+        foreach ($ordCols as $col => $def) {
+            $exists = $pdo->query("SHOW COLUMNS FROM orders LIKE '" . $col . "'")->fetch();
+            if (!$exists) $pdo->exec("ALTER TABLE orders ADD COLUMN " . $col . " " . $def);
+        }
     } catch (Throwable $e) {
         error_log('ensure_payment_columns: ' . $e->getMessage());
     }

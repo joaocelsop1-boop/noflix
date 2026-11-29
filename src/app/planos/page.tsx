@@ -16,6 +16,7 @@ import {
 } from "@/lib/panel";
 import { cn } from "@/lib/cn";
 import { appUrl } from "@/lib/paths";
+import QRCode from "qrcode";
 
 /**
  * Planos do painel: cards com nome, preço, duração e selo RECOMENDADO.
@@ -36,12 +37,18 @@ export default function PlanosPage() {
   const [copied, setCopied] = useState(false);
   const [preselectedId, setPreselectedId] = useState<number | null>(null);
   const pollRef = useRef<number | null>(null);
+  /* tudo42: gateway ativo (vem do me) + CPF p/ NuPay + QR gerado no
+     navegador quando o gateway só devolve o copia e cola (InfinityPay). */
+  const [paymentGateway, setPaymentGateway] = useState<string>("");
+  const [cpf, setCpf] = useState("");
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   /* Pix a mostrar: QR do gateway ou QR fixo do admin (manual); o mesmo vale
      para o copia e cola. No modo manual não há pix_code do gateway. */
-  const payQr = order?.pix_qr_url || order?.pix_fixed_qr || null;
+  const payQr = order?.pix_qr_url || order?.pix_fixed_qr || qrDataUrl || null;
   const payCode = order?.pix_code || order?.pix_fixed_code || null;
   const isManual = order?.mode === "manual";
+  const isNuPay = order?.mode === "nupay";
   const manualEmpty =
     isManual && !payQr && !payCode && !order?.pix_key;
 
@@ -54,6 +61,7 @@ export default function PlanosPage() {
         return;
       }
       setChecking(false);
+      setPaymentGateway(me.paymentGateway ?? "");
       void fetchPanelPlans()
         .then((list) => {
           if (alive) {
@@ -87,6 +95,24 @@ export default function PlanosPage() {
     };
   }, [router]);
 
+  /* tudo42: o InfinityPay só devolve o copia e cola (sem imagem) — gera o
+     QR no navegador a partir do código para o cliente escanear. */
+  useEffect(() => {
+    let alive = true;
+    setQrDataUrl(null);
+    if (payCode && !order?.pix_qr_url && !order?.pix_fixed_qr) {
+      void QRCode.toDataURL(payCode, { margin: 1, width: 224 }).then((url) => {
+        if (alive) setQrDataUrl(url);
+      }).catch(() => {
+        /* sem QR gerado o copia e cola continua funcionando */
+      });
+    }
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payCode]);
+
   /* polling do pedido a cada 5s até approved/cancelled */
   useEffect(() => {
     if (!order?.order_id || approved) return;
@@ -111,6 +137,13 @@ export default function PlanosPage() {
   const subscribe = async (plan: PanelPlan) => {
     setOrderError(null);
     setApproved(false);
+    /* tudo42: NuPay e PagBank exigem o CPF do cliente — sem ele o
+       pagamento nem é criado. Valida antes de chamar o servidor. */
+    const digits = cpf.replace(/\D/g, "");
+    if ((paymentGateway === "nupay" || paymentGateway === "pagbank") && digits.length !== 11) {
+      setOrderError("Informe o CPF (11 dígitos) para pagar.");
+      return;
+    }
     /* "Gerar novo Pix" (já existe pedido deste plano): força uma cobrança
        nova na API em vez de devolver o QR antigo. O primeiro "Assinar"
        continua reaproveitando (proteção contra duplo clique). */
@@ -118,7 +151,7 @@ export default function PlanosPage() {
     setOrder(null);
     setOrderPlan(plan);
     setOrdering(plan.id);
-    const result = await createPanelOrder(plan.id, undefined, hadOrder);
+    const result = await createPanelOrder(plan.id, undefined, hadOrder, digits || undefined);
     setOrdering(null);
     if (!result.ok) {
       // || em vez de ?? — "" ?? x devolve "" e a tela ficava sem erro nenhum.
@@ -174,6 +207,28 @@ export default function PlanosPage() {
             <p className="mt-8 text-sm text-white/50">Carregando planos…</p>
           )}
 
+          {/* tudo42: CPF — só aparece quando o gateway é NuPay ou PagBank (os dois exigem o CPF de quem paga) */}
+          {(paymentGateway === "nupay" || paymentGateway === "pagbank") && (
+            <div className="mx-auto mt-6 max-w-md">
+              <label htmlFor="cpf" className="block text-left text-xs font-semibold uppercase tracking-[0.14em] text-white/50">
+                CPF (para pagar)
+              </label>
+              <input
+                id="cpf"
+                inputMode="numeric"
+                autoComplete="off"
+                value={cpf}
+                onChange={(e) => {
+                  const d = e.target.value.replace(/\D/g, "").slice(0, 11);
+                  setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2"));
+                }}
+                placeholder="000.000.000-00"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-[#e50914] focus:outline-none"
+              />
+              <p className="mt-1.5 text-left text-xs text-white/45">{paymentGateway === "nupay" ? "O NuPay exige o CPF de quem paga. O pagamento é autorizado no app do Nubank e o plano libera sozinho." : "O PagBank exige o CPF de quem paga. O plano libera sozinho assim que o pagamento for confirmado."}</p>
+            </div>
+          )}
+
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {plans.map((plan) => {
               const recommended = Boolean(plan.is_recommended);
@@ -216,7 +271,7 @@ export default function PlanosPage() {
                         : "bg-white text-black hover:bg-white/85",
                     )}
                   >
-                    {ordering === plan.id ? "Gerando Pix…" : selected ? "Gerar novo Pix" : "Assinar"}
+                    {ordering === plan.id ? (paymentGateway === "nupay" ? "Gerando pagamento…" : "Gerando Pix…") : selected ? "Gerar novo Pix" : "Assinar"}
                   </button>
                 </article>
               );
@@ -232,14 +287,40 @@ export default function PlanosPage() {
           {/* Pix do pedido */}
           {order?.ok && !approved && (
             <section className="mx-auto mt-10 max-w-lg rounded-xl border border-white/10 bg-[#0f1220] p-6 text-center">
-              <h2 className="text-lg font-bold text-white">Pague com Pix para liberar</h2>
+              <h2 className="text-lg font-bold text-white">{isNuPay ? "Pague com NuPay para liberar" : "Pague com Pix para liberar"}</h2>
               <p className="mt-1 text-sm text-white/55">
                 {orderPlan?.name} ·{" "}
                 <span className="font-semibold text-white">
                   {formatBRL(order.amount ?? orderPlan?.price ?? 0)}
                 </span>
               </p>
-              {manualEmpty ? (
+              {isNuPay ? (
+                <>
+                  {order.payment_url ? (
+                    <>
+                      <a
+                        href={order.payment_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-5 block w-full rounded-md bg-[#820ad1] py-3 text-sm font-bold text-white transition hover:bg-[#9b2ee8]"
+                      >
+                        Pagar com NuPay
+                      </a>
+                      <p className="mt-3 text-sm text-white/60">
+                        Você vai para o app do Nubank autorizar o pagamento. O plano libera sozinho assim que você pagar — não precisa avisar ninguém.
+                      </p>
+                    </>
+                  ) : (
+                    <p role="alert" className="mt-5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
+                      O NuPay não devolveu o link de pagamento. Gere um novo pedido para tentar de novo.
+                    </p>
+                  )}
+                  <p className="mt-4 flex items-center justify-center gap-2 text-xs text-white/45">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+                    Aguardando pagamento… conferimos automaticamente a cada 5 segundos.
+                  </p>
+                </>
+              ) : manualEmpty ? (
                 <p role="alert" className="mt-5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-left text-sm text-amber-200">
                   O pagamento manual ainda não foi configurado pelo administrador. Fale com o suporte para concluir sua assinatura.
                 </p>

@@ -35,6 +35,9 @@ export type PanelMe = {
    * aparece na tela de erro de reprodução. Só um booleano; o token do bot
    * nunca sai do servidor. */
   reportBroken?: boolean;
+  /** tudo42: gateway de pagamento ativo — o checkout pede o CPF quando é
+   * NuPay (o NuPay exige o CPF do cliente). */
+  paymentGateway?: string;
 };
 
 export type PanelPlan = {
@@ -62,6 +65,8 @@ export type PanelOrder = {
   pix_fixed_code?: string | null;
   pix_fixed_qr?: string | null;
   pix_beneficiary?: string | null;
+  /** tudo42: NuPay — link para o cliente autorizar no app do Nubank */
+  payment_url?: string | null;
   error?: string;
 };
 
@@ -274,6 +279,8 @@ export async function createPanelOrder(
   whatsapp?: string,
   /** "Gerar novo Pix": força uma cobrança nova na API em vez de devolver o QR do pedido pendente. */
   forceNew?: boolean,
+  /** tudo42: CPF do cliente — só o NuPay exige (shopper.document). */
+  document?: string,
 ): Promise<PanelOrder> {
   const res = await fetch(apiUrl("/api/panel/order"), {
     method: "POST",
@@ -282,6 +289,7 @@ export async function createPanelOrder(
       plan_id: planId,
       whatsapp: whatsapp || undefined,
       force_new: forceNew ? true : undefined,
+      document: document || undefined,
     }),
   });
   const raw = (await readJson<Record<string, unknown>>(res)) ?? {};
