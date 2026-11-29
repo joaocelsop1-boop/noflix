@@ -20,8 +20,13 @@ export async function POST(request: Request) {
   if (plan_id === undefined || plan_id === null || String(plan_id).trim() === "") {
     return NextResponse.json({ ok: false, error: "missing-plan" }, { status: 400 });
   }
+  // tudo42-fix: criar o Pix pode demorar — o sandbox do PagBank leva
+  // ~14s por chamada e são 2 chamadas seguidas (criar pedido + buscar o
+  // QR). O limite padrão do proxy (15s) abortava e o cliente via o erro
+  // genérico "panel-unavailable". 60s cobre as 2 chamadas com folga.
   const result = await phpApi("create_order", {
     method: "POST",
+    timeoutMs: 60_000,
     body: {
       plan_id,
       ...(typeof whatsapp === "string" && whatsapp.trim() ? { whatsapp: whatsapp.trim() } : {}),

@@ -10,8 +10,11 @@ export async function GET(request: Request) {
   if (!orderId) {
     return NextResponse.json({ ok: false, error: "invalid-params" }, { status: 400 });
   }
+  // tudo42-fix: a checagem de status também pergunta ao gateway (o
+  // PagBank sandbox leva ~14s por chamada). 30s evita o abort de 15s.
   const result = await phpApi("order_status", {
     cookies: request.headers.get("cookie"),
+    timeoutMs: 30_000,
     searchParams: { order_id: orderId },
   });
   return phpResponse(result);

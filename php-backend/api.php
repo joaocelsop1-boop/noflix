@@ -895,6 +895,10 @@ switch ($action) {
         break;
 
     case 'create_order':
+        // tudo42-fix: o gateway pode ser lento (sandbox do PagBank ~14s
+        // por chamada, 2 chamadas seguidas). Dá 60s p/ o PHP não morrer
+        // no max_execution_time padrão (30s) no meio da criação do Pix.
+        if (function_exists('set_time_limit')) set_time_limit(60);
         api_require_login();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') api_error('Método inválido.', 405);
         $user = current_user($pdo);
