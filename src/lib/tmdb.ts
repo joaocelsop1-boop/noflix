@@ -367,6 +367,76 @@ function bareTitle(title: string): string {
   return s;
 }
 
+/**
+ * tudo54 (K3): consultas ENCURTADAS do título — quando a busca com o
+ * nome completo não devolve a série no top 10 (ou não devolve nada), a
+ * busca curta quase sempre devolve ("Lei e Ordem Toronto Intencao
+ * Criminal" não achou nada ao vivo; "Lei e Ordem Toronto" acha). A
+ * pontuação continua sendo julgada contra o título ORIGINAL completo,
+ * então um candidato achado pela busca curta só passa se for o título
+ * certo (score >= MIN_SCORE) — encurtar só muda a RECUPERAÇÃO, nunca
+ * a aceitação. Ordem: sem o subtítulo depois de ":" / "–" / "—", depois
+ * tirando a última palavra de cada vez, até 3 palavras ("Lei e Ordem"
+ * é o piso — "Lei" sozinha buscaria qualquer coisa). Guardas: o corte
+ * no ":" só vale quando sobram ≥3 palavras ("2001: Uma Odisseia no
+ * Espaço" NÃO vira "2001"); título com <4 palavras não encurta.
+ * Função pura, exportada para o teste de lógica.
+ */
+export function shortenedQueries(title: string): string[] {
+  const out: string[] = [];
+  const push = (q: string): void => {
+    const s = q.replace(/[\s:–—-]+$/, "").trim();
+    if (s && s !== title && !out.includes(s)) out.push(s);
+  };
+  // Sem o subtítulo depois de ":" / "–" / "—".
+  const head = title.split(/[:–—]/)[0].trim();
+  if (head.split(/\s+/).filter(Boolean).length >= 3) push(head);
+  // Tirando a última palavra de cada vez, até 3 palavras.
+  const words = title.split(/\s+/).filter(Boolean);
+  for (let n = words.length - 1; n >= 3; n--) {
+    push(words.slice(0, n).join(" "));
+  }
+  return out;
+}
+
+/**
+ * tudo54 (K3): tradução de FRANQUIA pt-BR -> original — o TMDB pode
+ * devolver a série SÓ com o nome original em inglês (sem tradução
+ * pt-BR), e aí o score contra o título do painel morre em ~48 (< 75):
+ * "Lei e Ordem Toronto Intencao Criminal" vs "Law & Order Toronto:
+ * Criminal Intent" só compartilha "toronto"/"criminal". A tradução
+ * devolve a consulta em inglês ("Law & Order Toronto Criminal
+ * Intent"), e o candidato em inglês casa 100 + ano. Só dispara quando
+ * o título tem o marcador da franquia ("lei e ordem") — fora dela,
+ * devolve undefined e nada muda. As frases são da franquia Law &
+ * Order (única coberta; o padrão é extensível com novas entradas).
+ * Sem acento na saída: a busca do TMDB é insensível a acento.
+ * Função pura, exportada para o teste de lógica.
+ */
+const FRANCHISE_PHRASES: Array<[RegExp, string]> = [
+  [/\blei e ordem\b/gi, "Law & Order"],
+  [/\bunidade de vitimas especiais\b/gi, "Special Victims Unit"],
+  [/\bvitimas especiais\b/gi, "Special Victims Unit"],
+  [/\bintencao criminal\b/gi, "Criminal Intent"],
+  [/\bcrimes premeditados\b/gi, "Criminal Intent"],
+  [/\bcrime organizado\b/gi, "Organized Crime"],
+];
+
+export function aliasQuery(title: string): string | undefined {
+  const flat = title
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/&/g, " e ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/\blei e ordem\b/i.test(flat)) return undefined;
+  let out = flat;
+  for (const [re, replacement] of FRANCHISE_PHRASES) {
+    out = out.replace(re, replacement);
+  }
+  return out === flat ? undefined : out;
+}
+
 
 function titleVariant(title: string): string {
   return title.replace(/^\d+[\s:.-]+/, "").trim();
@@ -430,9 +500,37 @@ async function resolveFresh(
     attempts.push({ type: primary, lang: "pt-BR", y: year, q: bare });
     attempts.push({ type: primary, lang: "en-US", y: year, q: bare });
   }
+  /* tudo54 (K3): consultas encurtadas + tradução de franquia — o nome
+     completo pode não devolver a série no top 10 (foi o caso ao vivo de
+     "Lei e Ordem Toronto Intencao Criminal"), e o TMDB pode devolver a
+     série só com o nome original em inglês. Cada encurtamento tenta com
+     ano e sem ano (o filtro de ano do painel pode estar errado e excluir
+     a série: 1ª temporada 2024, painel sem ano ou com ano divergente).
+     A pontuação continua julgada contra o título original (ou contra a
+     tradução, no caso do alias) — encurtar/traduzir só muda a
+     RECUPERAÇÃO, nunca a aceitação. */
+  for (const q of shortenedQueries(title)) {
+    attempts.push({ type: primary, lang: "pt-BR", y: year, q });
+    attempts.push({ type: primary, lang: "pt-BR", q });
+  }
+  const alias = aliasQuery(title);
+  if (alias && alias !== title) {
+    attempts.push({ type: primary, lang: "en-US", y: year, q: alias });
+    attempts.push({ type: primary, lang: "en-US", q: alias });
+  }
+  /* Sem ano no painel, "com ano" e "sem ano" são a MESMA consulta (e o
+     encurtado pode repetir a variante/bare) — uma tentativa duplicada é
+     uma chamada ao TMDB a mais no pior caso (título sem match). */
+  const seenAttempts = new Set<string>();
+  const deduped = attempts.filter((a) => {
+    const k = `${a.type}|${a.lang}|${a.y ?? ""}|${a.q}`;
+    if (seenAttempts.has(k)) return false;
+    seenAttempts.add(k);
+    return true;
+  });
   /* tudo35: distingue "o TMDB não achou nada" de "o TMDB falhou". */
   let anySearchOk = false;
-  for (const a of attempts) {
+  for (const a of deduped) {
     const results = await limited(() => searchOnce(a.type, a.q, a.y, a.lang, key));
     /* API falhou nesta tentativa — não é "sem match", tenta a próxima. */
     if (results === null) continue;
@@ -442,9 +540,21 @@ async function resolveFresh(
       // tudo25: o título original do TMDB também vale — filme estrangeiro
       // pode ter o nome em português diferente do original. Pega o melhor
       // dos dois, sempre contra o título limpo do painel.
+      // tudo54: o alias (tradução de franquia) também vale — quando o
+      // TMDB só tem o nome original em inglês, o score contra o título
+      // pt-BR morre em ~48; contra a tradução, casa 100 + ano.
+      const candTitle = item.title ?? item.name ?? "";
+      const candOrig = item.original_title ?? item.original_name ?? "";
+      const candDate = item.release_date ?? item.first_air_date;
       const s = Math.max(
-        scoreMatch(title, year, item.title ?? item.name ?? "", item.release_date ?? item.first_air_date),
-        scoreMatch(title, year, item.original_title ?? item.original_name ?? "", item.release_date ?? item.first_air_date),
+        scoreMatch(title, year, candTitle, candDate),
+        scoreMatch(title, year, candOrig, candDate),
+        ...(alias
+          ? [
+              scoreMatch(alias, year, candTitle, candDate),
+              scoreMatch(alias, year, candOrig, candDate),
+            ]
+          : []),
       );
       if (!best || s > best.score) best = { item, score: s };
     }
@@ -550,12 +660,16 @@ async function writeDisk(cacheKey: string, meta: TmdbMeta | null): Promise<void>
  * scoreMatch mudou ("&"/"e" não pesam mais), então a chave antiga
  * guarda nulls envenenados do critério velho ("Lei e Ordem: Toronto"
  * cacheada null com 65 < 75). Subir a versão invalida tudo de uma vez;
- * os títulos voltam a resolver sob demanda (precedente tudo28/tudo36). */
+ * os títulos voltam a resolver sob demanda (precedente tudo28/tudo36).
+ * tudo54: v4 -> v5 — a escada de tentativas mudou (consultas
+ * encurtadas + alias de franquia) e o score passou a valer contra o
+ * alias; os nulls v4 de títulos que a escada nova acharia ("Lei e
+ * Ordem: Toronto" é um deles) têm que ser tentados de novo. */
 function tmdbCacheKey(ref: TmdbRef): string {
   const cleaned = cleanTitle(ref.title);
   const title = cleaned.title;
   const year = cleaned.year ?? ref.year;
-  return `v4|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
+  return `v5|${ref.kind}|${title.toLowerCase()}|${year ?? ""}|${ref.details ? "d" : ""}`;
 }
 
 /**

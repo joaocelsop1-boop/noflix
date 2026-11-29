@@ -5,9 +5,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Wordmark } from "@/components/wordmark";
 import { ensureDefaultProfile } from "@/components/store";
 import { fetchPanelMe, panelLogin, panelRegister } from "@/lib/panel";
-import { appUrl } from "@/lib/paths";
+import { apiUrl, appUrl } from "@/lib/paths";
+import { artUrl } from "@/lib/img";
 
 type Mode = "login" | "register";
+
+/** Uma capa real do catálogo para a vitrine do login. */
+type ShowcasePoster = { key: string; name: string; poster: string };
+
+/** Quantas capas reais a vitrine do login mostra (mural + faixa). */
+const SHOWCASE_LIMIT = 24;
 
 /**
  * Login / cadastro do painel — visual escuro estilo frameXTV/CinePlus.
@@ -34,6 +41,13 @@ export default function LoginPage() {
   const [planFromSite, setPlanFromSite] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
+  /* tudo54 (parte 3): vitrine de capas REAIS na tela de login — os
+     primeiros filmes do catálogo curado TMDB (a mesma fonte que a home
+     usa para visitante sem login: /api/catalogue deslogado serve o
+     catálogo curado, nunca o painel). Fail open: se a busca falhar ou
+     voltar vazia, `posters` fica [] e a página continua exatamente como
+     antes — o login nunca depende do catálogo. */
+  const [posters, setPosters] = useState<ShowcasePoster[]>([]);
 
   /* destino após entrar: /planos com o plano do site de vendas, ou a Início */
   const afterAuth = () => {
@@ -51,6 +65,34 @@ export default function LoginPage() {
       setPlanFromSite(plano);
       setMode("register");
     }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch(apiUrl(`/api/catalogue?tab=movie&offset=0&limit=${SHOWCASE_LIMIT}`))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: unknown) => {
+        if (!alive || !data || typeof data !== "object") return;
+        const results = (data as { results?: unknown }).results;
+        if (!Array.isArray(results)) return;
+        const real: ShowcasePoster[] = [];
+        for (const item of results) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as { key?: unknown; name?: unknown; poster?: unknown };
+          const poster = typeof rec.poster === "string" ? rec.poster : "";
+          const name = typeof rec.name === "string" ? rec.name : "";
+          const key = typeof rec.key === "string" ? rec.key : "";
+          if (!poster || !name || !key) continue;
+          real.push({ key, name, poster });
+        }
+        if (real.length > 0) setPosters(real);
+      })
+      .catch(() => {
+        /* catálogo fora = login sem vitrine, nunca sem login */
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   /* tudo26: o formulário renderiza IMEDIATO — antes a página mostrava
@@ -120,13 +162,66 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-[#07080f] px-4 py-10">
+    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#07080f] px-4 py-10">
+      {/* tudo54 (parte 3): mural de capas REAIS atrás do login — os
+          mesmos filmes do catálogo (TMDB via /api/catalogue). Só renderiza
+          quando há capas; sem elas, o fundo escuro de sempre. */}
+      {posters.length > 0 && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="grid h-full w-full grid-cols-4 gap-1 opacity-40 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
+            {posters.slice(0, 20).map((entry) => (
+              <img
+                key={`wall-${entry.key}`}
+                src={artUrl(entry.poster)}
+                alt=""
+                loading="lazy"
+                className="h-full w-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
+              />
+            ))}
+          </div>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#07080f]/80 via-[#07080f]/60 to-[#07080f]/90" />
+        </div>
+      )}
+      <div className="relative z-10 flex w-full flex-col items-center">
       <Link href={appUrl("/")} aria-label="CinePlus home">
         <Wordmark className="nf-rise text-[34px] md:text-[40px]" />
       </Link>
       <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-white/40">
         You&apos;re watching · CinePlus
       </p>
+
+      {/* tudo54 (parte 3): faixa de capas reais acima do cartão — no
+          celular o mural de fundo fica quase todo coberto pelo cartão, então
+          a faixa garante que os filmes de verdade apareçam em qualquer tela.
+          Só existe quando há capas; sem elas, some sem deixar buraco. */}
+      {posters.length > 0 && (
+        <section
+          aria-label="Filmes em destaque na CinePlus"
+          className="mt-6 w-full max-w-md"
+        >
+          <p className="mb-2 text-center text-[11px] font-semibold uppercase tracking-[0.24em] text-white/50">
+            Em destaque na CinePlus
+          </p>
+          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {posters.map((entry) => (
+              <img
+                key={`strip-${entry.key}`}
+                src={artUrl(entry.poster)}
+                alt={entry.name}
+                title={entry.name}
+                loading="lazy"
+                className="h-[104px] w-[70px] shrink-0 rounded-md border border-white/10 object-cover shadow-lg"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* tudo49: cartão responsivo — w-full + max-w-md com o px-4 do main
           como respiro lateral, para nunca ser cortado em 390px; padding
@@ -138,6 +233,12 @@ export default function LoginPage() {
             <span className="block text-[12px] text-white/60">Crie sua conta para continuar e pagar via Pix.</span>
           </div>
         )}
+        {/* tudo54 (parte 3, inspeção ao vivo 12:21): o botão já era o
+            elemento mais visível — o que faltava era deixar CLARO o caminho.
+            Título explícito acima das abas: quem já pagou sabe que é aqui. */}
+        <h1 className="mb-4 text-center text-lg font-bold text-white">
+          {mode === "login" ? "Já sou assinante" : "Criar minha conta"}
+        </h1>
         {/* abas Entrar / Criar conta */}
         <div className="grid grid-cols-2 rounded-md bg-white/5 p-1">
           {(
@@ -244,12 +345,15 @@ export default function LoginPage() {
             </p>
           )}
 
+          {/* tudo54 (parte 3): botão de entrar GRANDE e impossível de não
+              ver — altura e fonte maiores, sombra vermelha mais forte e anel
+              de foco. Só visual: rótulo e lógica de autenticação intactos. */}
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-md btn-neon py-3 text-sm font-bold transition disabled:opacity-60"
+            className="w-full rounded-lg btn-neon py-4 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60 md:py-[18px] md:text-lg"
           >
-            {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir" : "Criar conta e assistir"}
+            {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir →" : "Criar conta e assistir →"}
           </button>
         </form>
 
@@ -277,6 +381,7 @@ export default function LoginPage() {
         <p className="mt-6 text-center text-xs leading-relaxed text-white/35">
           Ao entrar, você concorda com os termos de uso da CinePlus.
         </p>
+      </div>
       </div>
     </main>
   );

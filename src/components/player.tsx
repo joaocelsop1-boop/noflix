@@ -1105,6 +1105,141 @@ export function Player({
     return () => window.removeEventListener("message", onMessage);
   }, [router, setProgress, title.slug, title.kind, season, episode, nextEp]);
 
+  /* tudo54 (GAP 1 — 2º Voltar "morto"): causa-raiz do tudo53 — a guarda
+     era UMA entrada pushState de mesma URL que o 1º Voltar consumia, e o
+     2º Voltar dependia de existir uma entrada REAL anterior na pilha da
+     sessão. No teste ao vivo o player tinha sido aberto como a 1ª entrada
+     da aba (link direto na URL /play), então depois da guarda consumida
+     não havia para onde voltar: o navegador ignora o Voltar no início da
+     pilha e o app não fazia nada — 2º e 3º Voltar mortos. No caminho do
+     Escape funcionava porque ali o usuário tinha navegado dentro do app
+     e havia uma entrada real (/app/tv-shows) atrás. Confirmado na fonte
+     do Next 15.5.29 instalado (app-router.js): o pushState com patch
+     copia __NA + árvore para a entrada externa (a guarda é uma entrada
+     válida e o 1º Voltar não recarrega), o onPopState despacha um
+     traverse para entradas __NA, e o restore deixa
+     preserveCustomHistoryState=true — o mecanismo da guarda é sólido; o
+     que faltava era (a) uma guarda cobrindo também o estado de detalhe
+     e (b) um destino quando não há entrada anterior.
+     Novo desenho: UMA só entrada de guarda no topo da pilha, com um modo
+     no ref ("player" | "detail") como única fonte de verdade. O 1º Voltar
+     sai do player para o detalhe E arma a guarda do detalhe por cima da
+     rota — o 2º Voltar também é interceptado, em vez de depender da pilha
+     real. Sair por Escape/botão só vira o modo (a entrada continua no
+     topo, sem history.back() em efeito — o tudo53 disparava um 2º popstate
+     + traverse do Next e dependia do timing dos refs). O 2º Voltar chama
+     back(); sem entrada anterior, o watchdog cai para a Início. O
+     pushState é cru e SEM url: sem url o App Router não dispara o restore
+     — a entrada nasce sem re-render. */
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const guardModeRef = useRef<null | "player" | "detail">(null);
+  /** pathname da rota /play capturado no mount — o popstate só age quando
+      a travessia ficou nesta rota; se a URL trocou de rota, a guarda já
+      tinha sido substituída (replaceState do goTo) e o Player está
+      desmontando: nada a fazer. */
+  const playPathRef = useRef<string | null>(null);
+  const leaveTimerRef = useRef<number | null>(null);
+
+  /** tudo54: sai da rota — volta para a página anterior; se não há entrada
+      anterior, o back() não faz nada e o watchdog cai para a Início. A URL
+      muda na hora quando o back funciona (a troca de URL é síncrona na
+      travessia), então 700 ms bastam para detectar o Voltar morto. */
+  const leaveRoute = useCallback(() => {
+    const before = window.location.href;
+    try {
+      router.back();
+    } catch {
+      /* sem histórico: cai direto para a Início no watchdog abaixo */
+    }
+    if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      if (window.location.href === before) router.push(appUrl("/"));
+    }, 700);
+  }, [router]);
+
+  /** tudo54: arma (ou reaproveita) a guarda no topo da pilha. Se a entrada
+      do topo já é a guarda (marcador nfGuard no state), só troca o modo —
+      sem empilhar outra. Senão empilha uma nova. O marcador sobrevive ao
+      replaceState do Next (preserveCustomHistoryState) mas NÃO ao
+      replaceState do goTo (que não copia chaves customizadas) — é assim
+      que se detecta que a guarda foi substituída. */
+  const armGuard = useCallback((mode: "player" | "detail") => {
+    try {
+      const state = window.history.state as { nfGuard?: string } | null;
+      if (state?.nfGuard) {
+        guardModeRef.current = mode;
+        return;
+      }
+      window.history.pushState({ nfGuard: mode }, "");
+      guardModeRef.current = mode;
+    } catch {
+      /* sem histórico (iframe?): o Voltar segue o comportamento antigo */
+      guardModeRef.current = null;
+    }
+  }, []);
+
+  /* mount: captura o pathname da rota e limpa o watchdog ao desmontar (o
+     back que deu certo desmonta o Player e o timer não pode disparar
+     depois). */
+  useEffect(() => {
+    playPathRef.current = window.location.pathname;
+    return () => {
+      if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (picked) {
+      /* tocando: garante a guarda do player — reaproveita a do detalhe
+         quando ela já está no topo (clicar "Assistir Agora" de novo não
+         empilha outra entrada). */
+      armGuard("player");
+      return;
+    }
+    /* no detalhe por Escape/botão: a guarda do player CONTINUA no topo —
+       só vira guarda do detalhe, sem tocar no histórico. O próximo Voltar
+       sai da rota pelo handler abaixo. */
+    if (guardModeRef.current === "player") guardModeRef.current = "detail";
+  }, [picked, armGuard]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      /* a travessia TROCOU de rota — a guarda já não existe (o goTo a
+         substituiu com replaceState, ou o usuário voltou de outro
+         título): o Player está desmontando, nada a fazer. */
+      if (playPathRef.current && window.location.pathname !== playPathRef.current) {
+        guardModeRef.current = null;
+        return;
+      }
+      const mode = guardModeRef.current;
+      if (mode === "player") {
+        /* 1º Voltar: sai do player para o detalhe (o mesmo passo do
+           Escape — desmonta o NativePlayer e pausa) e arma a guarda do
+           detalhe por cima da rota, para o 2º Voltar também ser
+           interceptado em vez de depender da pilha real. */
+        guardModeRef.current = "detail";
+        try {
+          window.history.pushState({ nfGuard: "detail" }, "");
+        } catch {
+          /* ignore */
+        }
+        if (pickedRef.current) setPicked(false);
+      } else if (mode === "detail") {
+        /* 2º Voltar: sai da rota — página anterior, ou Início quando não
+           há entrada anterior (watchdog dentro do leaveRoute). O back()
+           vai num setTimeout(0) para não disparar a travessia dentro do
+           despacho do popstate atual. */
+        guardModeRef.current = null;
+        window.setTimeout(() => leaveRoute(), 0);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [leaveRoute]);
+
   /* ----------------------------------------------------------- up next flow */
 
   const goTo = useCallback(
@@ -1126,9 +1261,15 @@ export function Player({
               `/play/${title.tmdbId}?kind=series&title=${encodeURIComponent(title.name)}&s=${s}&e=${e}`,
             );
         window.history.replaceState(null, "", playUrl);
+        /* tudo54 (GAP 1): o replaceState acima SUBSTITUI a entrada do topo
+           — se ela era a guarda do player, a guarda sumiu sem o ref saber
+           e o próximo Voltar sairia da rota com o vídeo tocando. Re-arma
+           a guarda (só empilha se o marcador sumiu; na escolha do episódio
+           no detalhe, o efeito de [picked] já cuida ao liberar o play). */
+        if (pickedRef.current) armGuard("player");
       }
     },
-    [title.slug, title.tmdbId, title.name, title.panel?.id, isPanelTitle],
+    [title.slug, title.tmdbId, title.name, title.panel?.id, isPanelTitle, armGuard],
   );
 
   /** escolha no seletor (antes de tocar): vai para o episódio e libera o play */
@@ -1220,56 +1361,6 @@ export function Player({
     if (picked) setPicked(false);
     else router.back();
   }, [picked, router]);
-
-  /* tudo53 (GAP 3): o Voltar do navegador, a partir do player, mudava a
-     URL para /app mas o vídeo CONTINUAVA tocando por trás — a navegação
-     de voltar desmontava a rota sem passar pelo exitPlayer/Escape (que
-     pausa ao desmontar o NativePlayer por estado). Espelha o Escape no
-     popstate: ao abrir o player, empilha uma entrada "guarda" com a
-     MESMA URL; o 1º Voltar só desempilha a guarda (a URL não muda, o
-     Next não navega) e o handler sai do player para o detalhe
-     (setPicked(false) — o mesmo passo do Escape, que desmonta o
-     NativePlayer e pausa); o 2º Voltar sai da rota normalmente, já com
-     o vídeo parado. Quando o usuário sai para o detalhe por Escape ou
-     pelo botão Voltar, a guarda é consumida com history.back() para não
-     deixar um Voltar "morto". O pushState é cru e SEM url: o App Router
-     (Next 15.5) intercepta o pushState e copia o estado interno (__NA +
-     árvore) para a entrada, e sem url ele não dispara o restore — a
-     entrada nasce sem re-render. O popstate do 1º Voltar cai no
-     traverse do Next para a mesma URL (sem remontar: o estado `picked`
-     sobrevive) e no handler abaixo, que faz o setPicked(false). */
-  const pickedRef = useRef(picked);
-  pickedRef.current = picked;
-  const playerGuardRef = useRef(false);
-  useEffect(() => {
-    if (!picked || playerGuardRef.current) return;
-    try {
-      window.history.pushState({ nfPlayerGuard: 1 }, "");
-      playerGuardRef.current = true;
-    } catch {
-      /* sem histórico (iframe?): o Voltar segue o comportamento antigo */
-    }
-  }, [picked]);
-  useEffect(() => {
-    if (picked || !playerGuardRef.current) return;
-    /* saiu para o detalhe por Escape/botão com a guarda ainda na pilha:
-       consome a guarda para o próximo Voltar sair da rota direto. */
-    playerGuardRef.current = false;
-    try {
-      window.history.back();
-    } catch {
-      /* ignore */
-    }
-  }, [picked]);
-  useEffect(() => {
-    const onPopState = () => {
-      if (!playerGuardRef.current) return;
-      playerGuardRef.current = false;
-      if (pickedRef.current) setPicked(false);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
 
   /* tudo53 (GAP 3): rede de segurança para o Voltar — se a rota trocar
      com o vídeo tocando (dois Voltar seguidos, "Mais como este"), o
@@ -2507,9 +2598,13 @@ export function Player({
           )}
         </AnimatePresence>
 
-        {/* wordmark while the stream boots */}
+        {/* wordmark while the stream boots — tudo54: some quando o player
+            próprio já está no ar (nativeState "ready"); para títulos do
+            painel o `playing` (telemetria dos embeds) nunca vira true e o
+            logo ficava sobre o vídeo a reprodução inteira, inclusive no
+            quadro escuro do boot. */}
         <AnimatePresence>
-          {!playing && (
+          {!playing && !(picked && nativeActive && nativeState === "ready") && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

@@ -432,6 +432,9 @@ export function PanelPosterCard({
                 <span className="text-[#ffc107]">★</span>
                 {rating.toFixed(1)}
               </span>
+            ) : meta === undefined ? (
+              /* tudo54 (K3): placeholder de espera — ver SearchOverlayMeta. */
+              <span className="animate-pulse text-white/30">★ …</span>
             ) : null}
             {year ? <span>· {year}</span> : null}
             <span>· {entry.kind === "series" ? "Série" : "Filme"}</span>
@@ -484,6 +487,9 @@ function Top10Caption({ entry }: { entry: CatalogueEntry }) {
             <span className="text-[#ffc107]">★</span>
             {rating.toFixed(1)}
           </span>
+        ) : meta === undefined ? (
+          /* tudo54 (K3): placeholder de espera — ver SearchOverlayMeta. */
+          <span className="animate-pulse text-white/30">★ …</span>
         ) : null}
         {year ? <span>· {year}</span> : null}
         <span>· {entry.kind === "series" ? "Série" : "Filme"}</span>

@@ -14,6 +14,10 @@ import { useEffect } from "react";
  * "CinePlus" aparecer com o efeito, e ninguém via a animação. Agora
  * espera os mesmos 2,1s do script (o efeito toca até o fim) e só serve
  * de backup caso o script não tenha rodado.
+ *
+ * tudo54 (parte 3): 2,1s -> 1,2s, igual ao script do boot-intro e ao CSS
+ * do layout — inspeção ao vivo 12:21 mediu ~5s de splash antes do login.
+ * A animação foi reescalada junto, então o efeito ainda toca até o fim.
  */
 export function BootKiller() {
   useEffect(() => {
@@ -31,7 +35,7 @@ export function BootKiller() {
         /* ignore — esconder é best-effort, o CSS some com o splash sozinho */
       }
       document.documentElement.classList.add("nf-ready");
-    }, 2100);
+    }, 1200);
     return () => window.clearTimeout(t);
   }, []);
   return null;

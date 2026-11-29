@@ -49,7 +49,7 @@ const SCRIPT = `(function(){
   } catch (e) {
     /* private mode: still show it, the CSS timeout below cleans up */
   }
-  window.setTimeout(kill, 2100); /* tudo48: 0,9s -> 2,1s — o nome "CinePlus" precisa aparecer com o efeito (sobe, brilha, some) antes do splash sair; antes o BootKiller matava na hidratação e ninguém via o efeito */
+  window.setTimeout(kill, 1200); /* tudo54 (parte 3): 2,1s -> 1,2s — inspeção ao vivo 12:21 mediu ~5s de splash antes do login; reverte o tudo48 (0,9s -> 2,1s). A animação CSS foi reescalada junto (layout.tsx), então o efeito ainda toca até o fim, só mais rápido. */
 })();`;
 
 export function BootIntro() {

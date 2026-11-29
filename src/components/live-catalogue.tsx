@@ -433,6 +433,11 @@ function CatalogueCardMeta({ item }: { item: Entry }) {
         <span className="flex items-center gap-0.5 font-semibold text-[#ffc107]">
           ★ {rating.toFixed(1)}
         </span>
+      ) : meta === undefined ? (
+        /* tudo54 (K3): placeholder de espera — ver SearchOverlayMeta.
+           Sem ele, o card da grade nascia sem ★ enquanto a onda
+           preguiçosa de re-resolve não chegava. */
+        <span className="animate-pulse text-white/30">★ …</span>
       ) : null}
       {year ? <span>· {year}</span> : null}
     </span>

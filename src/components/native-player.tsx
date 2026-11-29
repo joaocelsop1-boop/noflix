@@ -202,6 +202,9 @@ export function NativePlayer({
   const [attempt, setAttempt] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(true);
+  /** tudo54: o primeiro quadro já renderizou — enquanto não, a arte do
+      título cobre o <video> (abaixo) em vez do quadro preto do boot. */
+  const [hasFrame, setHasFrame] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
@@ -284,6 +287,9 @@ export function NativePlayer({
   useEffect(() => {
     setSourceIndex(0);
     setAttempt(0);
+    /* tudo54: sem quadro do título novo ainda — a arte volta a cobrir o
+       <video> até o primeiro quadro renderizar. */
+    setHasFrame(false);
     trialRef.current = null;
     resumeOverride.current = null;
     stallRef.current = {
@@ -301,6 +307,10 @@ export function NativePlayer({
     const video = videoRef.current;
     const source = playable[sourceIndex];
     const url = source ? (attempts[sourceIndex]?.[attempt] ?? null) : null;
+    /* tudo54: nova tentativa/fonte — a arte volta a cobrir o <video> até
+       o primeiro quadro desta tentativa (sem quadro preto na troca de
+       fonte ou na recuperação de trava no meio do filme). */
+    setHasFrame(false);
     if (!video || !source || !url) return;
 
     let hls: import("hls.js").default | null = null;
@@ -650,6 +660,8 @@ export function NativePlayer({
     const onWaiting = () => setWaiting(true);
     const onPlaying = () => {
       setWaiting(false);
+      /* tudo54: o primeiro quadro renderizou — a arte sai e o vídeo fica. */
+      setHasFrame(true);
       ensureAudioBoost();
     };
     const onVolume = () => {
@@ -1153,6 +1165,21 @@ export function NativePlayer({
         poster={poster}
         className="h-full w-full bg-black object-contain"
       />
+
+      {/* tudo54: a arte/backdrop do título fica POR CIMA do <video> (que é
+          preto enquanto não há quadro — o poster do <video> nem sempre
+          pinta a tempo) até o primeiro quadro renderizar. Some quando o
+          vídeo começa; a URL já vem do cache (detalhe + "Buscando o
+          stream…"), então pinta na hora. Fica abaixo da superfície de
+          toque (z-10) e nunca bloqueia cliques. */}
+      {poster && !hasFrame && (
+        <img
+          src={poster}
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-[5] h-full w-full object-cover"
+        />
+      )}
 
       {/* taps: play/pause, or double-tap either side to jump 10s */}
       <div className="absolute inset-0 z-10" onPointerUp={onSurfaceTap} />

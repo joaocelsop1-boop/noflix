@@ -28,18 +28,25 @@ export const viewport: Viewport = {
  * Browsers block on this style but not on the stylesheet bundle, so inlining the
  * boot keyframes means the title card is already animating while the rest of
  * the CSS is still downloading. Nothing of the interface can appear first.
+ *
+ * tudo54 (parte 3): splash encurtado de ~2,1s para ~1,2s — inspeção ao vivo
+ * 12:21 mediu ~5s de tela preta só com a marca antes do formulário do login
+ * aparecer (carga fria + hidratação). Reverte o tudo48 (que tinha estendido
+ * 0,9s -> 2,1s para o efeito tocar até o fim); a animação foi reescalada
+ * para caber no corte (palavra 2,4s -> 1,3s, saída 1,6s -> 0,9s), então o
+ * nome ainda sobe, brilha e some — só mais rápido.
  */
 const CRITICAL_CSS = `
 html,body{background:#141414;color:#fff;margin:0;min-height:100%}
-#nf-boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#000;animation:nf-boot-out .5s ease-in 1.6s forwards}
+#nf-boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#000;animation:nf-boot-out .4s ease-in .9s forwards}
 #nf-boot.nf-boot-gone{display:none!important}
-.nf-boot-glow{position:absolute;width:70vmin;height:70vmin;border-radius:9999px;background:rgba(229,9,20,.35);filter:blur(130px);opacity:0;animation:nf-boot-glow 2.4s ease-in-out forwards}
+.nf-boot-glow{position:absolute;width:70vmin;height:70vmin;border-radius:9999px;background:rgba(229,9,20,.35);filter:blur(130px);opacity:0;animation:nf-boot-glow 1.3s ease-in-out forwards}
 .nf-boot-bars{position:absolute;display:flex;align-items:center;gap:8px;height:120px}
-.nf-boot-bars i{display:block;width:14px;height:100%;border-radius:2px;background:#e50914;transform:scaleY(0);transform-origin:center;animation:nf-boot-bar 1.5s ease-in-out forwards}
+.nf-boot-bars i{display:block;width:14px;height:100%;border-radius:2px;background:#e50914;transform:scaleY(0);transform-origin:center;animation:nf-boot-bar .9s ease-in-out forwards}
 .nf-boot-bars i:nth-child(2){animation-delay:.06s}
 .nf-boot-bars i:nth-child(3){animation-delay:.12s}
-.nf-boot-word{position:absolute;margin-top:190px;font-family:var(--font-display);font-size:clamp(28px,6vw,54px);letter-spacing:.42em;text-indent:.42em;color:#fff;opacity:0;animation:nf-boot-word 2.4s cubic-bezier(.2,.8,.2,1) forwards}
-.nf-boot-rule{position:absolute;height:2px;width:0;background:linear-gradient(90deg,transparent,#e50914,transparent);animation:nf-boot-rule 1.6s ease-in-out .3s forwards}
+.nf-boot-word{position:absolute;margin-top:190px;font-family:var(--font-display);font-size:clamp(28px,6vw,54px);letter-spacing:.42em;text-indent:.42em;color:#fff;opacity:0;animation:nf-boot-word 1.3s cubic-bezier(.2,.8,.2,1) forwards}
+.nf-boot-rule{position:absolute;height:2px;width:0;background:linear-gradient(90deg,transparent,#e50914,transparent);animation:nf-boot-rule .9s ease-in-out .2s forwards}
 @keyframes nf-boot-bar{0%{transform:scaleY(0);opacity:0}32%{transform:scaleY(1);opacity:1}66%{transform:scaleY(1);opacity:1}100%{transform:scaleY(0);opacity:0}}
 @keyframes nf-boot-glow{0%{opacity:0;transform:scale(.6)}40%{opacity:.6}75%{opacity:.35;transform:scale(1.12)}100%{opacity:0;transform:scale(1.5)}}
 @keyframes nf-boot-word{0%{opacity:0;transform:translateY(16px) scale(.94)}36%{opacity:1;transform:translateY(0) scale(1)}76%{opacity:1;transform:scale(1.03)}100%{opacity:0;transform:scale(1.12)}}
