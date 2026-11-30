@@ -11,12 +11,13 @@ import { useEffect, useState } from "react";
  * sobe, React parado), (3) o React processa mas nada visível acontece
  * (os dois sobem — aí o problema é o handler/navegação, não o evento).
  *
- * Visível SOMENTE quando há algo a mostrar: ?diag=1 na URL, ou
- * sessionStorage['nf-last-error'] existe, ou o watchdog detectou um toque
- * morto. Nunca aparece no uso normal. O painel nasce EXPANDIDO quando há
- * erro detectado (ler sem precisar tocar — se os controles estão mortos,
- * o botão de expandir também pode estar). Fecha com o botão (grava
- * nf-diag-hidden=1 na sessão; reabre com ?diag=1).
+ * REGRA DURA: visível SOMENTE com ?diag=1 na URL. Nunca aparece
+ * sozinho por erro gravado — o cliente nunca pode ver diagnóstico.
+ * (Antes mostrava sozinho quando sessionStorage['nf-last-error']
+ * existia; qualquer hidratação lenta ou toque morto fazia o painel
+ * aparecer para o cliente. Corrigido: só ?diag=1.)
+ * Fecha com o botão (grava nf-diag-hidden=1 na sessão; reabre com
+ * ?diag=1).
  */
 
 type TapRecord = { type: string; at: string; target: string; x: number; y: number; under: string };
@@ -63,12 +64,6 @@ export function NfDiagnostics() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const asked = params.get("diag") === "1";
-    let dismissed = false;
-    try {
-      dismissed = window.sessionStorage.getItem("nf-diag-hidden") === "1";
-    } catch {
-      /* ignore */
-    }
     if (asked) {
       try {
         window.sessionStorage.removeItem("nf-diag-hidden");
@@ -77,22 +72,10 @@ export function NfDiagnostics() {
       }
       setHidden(false);
       setVisible(true);
-    } else if (!dismissed) {
-      try {
-        if (window.sessionStorage.getItem("nf-last-error")) setVisible(true);
-      } catch {
-        /* ignore */
-      }
     }
-    // Mostra sozinho quando o watchdog gravar um erro (o painel assina o
-    // storage a cada 500ms — sem depender de clique para aparecer).
+    // Atualiza os valores ao vivo enquanto o painel estiver aberto.
     const t = window.setInterval(() => {
       setTick((n) => n + 1);
-      try {
-        if (window.sessionStorage.getItem("nf-last-error")) setVisible(true);
-      } catch {
-        /* ignore */
-      }
     }, 500);
     return () => window.clearInterval(t);
   }, []);
