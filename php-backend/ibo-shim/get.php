@@ -10,6 +10,24 @@
  */
 require_once __DIR__ . '/common.php';
 
+// DIAGNÓSTICO TEMPORÁRIO (?diag_sleep=N): dorme N segundos e devolve o
+// tempo sobrevivido + limites em vigor. Serve para descobrir onde está o
+// corte de 30 s (PHP, proxy ou painel). Remover depois do diagnóstico.
+if (isset($_GET['diag_sleep'])) {
+    set_time_limit(120);
+    $n = max(0, min(120, (int)$_GET['diag_sleep']));
+    $t0 = microtime(true);
+    sleep($n);
+    header('Content-Type: application/json');
+    echo json_encode([
+        'survived_s' => round(microtime(true) - $t0, 2),
+        'max_execution_time' => ini_get('max_execution_time'),
+        'memory_limit' => ini_get('memory_limit'),
+        'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 1),
+    ]);
+    exit;
+}
+
 // A lista completa (~15 MB) demora mais que os 30 s padrao do PHP para
 // baixar pelo proxy e reescrever: sem isso o processo morre com 500.
 set_time_limit(120);
