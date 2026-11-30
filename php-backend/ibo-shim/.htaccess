@@ -1,0 +1,14 @@
+# IBO shim — reescrita das URLs de stream no estilo Xtream.
+# O app monta <servidor>/live/<usuário>/<senha>/<id>.ts — sem extensão .php
+# no caminho, então precisa de rewrite para stream.php.
+#
+# ATENÇÃO: o serviço PHP do NOFLIX hoje NÃO tem mod_rewrite ligado nem
+# AllowOverride (php-backend/Dockerfile). Para o shim funcionar lá, incluir
+# no Dockerfile do php-backend:
+#   RUN a2enmod rewrite && sed -i 's/AllowOverride None/AllowOverride All/' /etc/apache2/apache2.conf
+RewriteEngine On
+
+# /live|movie|series/<e-mail>/<senha>/<resto> -> stream.php
+RewriteRule ^(live|movie|series)/([^/]+)/([^/]+)/(.+)$ stream.php?kind=$1&u=$2&p=$3&rest=$4 [L,QSA,B]
+
+# Nada mais é reescrito: player_api.php, get.php e stream.php são arquivos reais.

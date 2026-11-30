@@ -1,0 +1,309 @@
+<?php
+/**
+ * IBO shim — funções comuns (login por e-mail/senha no app IBO).
+ *
+ * O app (Ibo Player 3.8 Tmdb) fala o protocolo Xtream: ele pede
+ * player_api.php?username=<e-mail>&password=<senha>&action=... e monta os
+ * streams como <servidor>/live/<usuário>/<senha>/<id>.ts. Este shim valida
+ * o e-mail/senha contra a tabela `users` do CinePlus (mesma senha do site,
+ * bcrypt) e só então fala com o painel Xtream usando as credenciais DO
+ * SERVIDOR (settings: sigma_url / sigma_username / sigma_password /
+ * panel_proxy). O cliente nunca vê a credencial do painel.
+ *
+ * Compatível com PHP 7.4+ (mesmo código serve no serviço PHP do NOFLIX,
+ * que é 8.2, e no serviço do painel IBO, que é 7.4).
+ *
+ * MODOS (env IBO_SHIM_MODE, padrão "db"):
+ * - db:     valida direto no MySQL minetv (casa preferida: o shim roda
+ *           dentro do serviço PHP do NOFLIX, que já alcança o banco).
+ * - remote: valida por HTTPS no endpoint ibo-verify.php do CinePlus
+ *           (ver ibo-verify.php) e lê as credenciais do painel de env:
+ *           IBO_PANEL_URL, IBO_PANEL_USER, IBO_PANEL_PASS, IBO_PANEL_PROXY.
+ *
+ * NUNCA registrar senha (nem a do cliente, nem a do painel) em log.
+ */
+
+// ---- PDO (modo db) ----
+function ibo_pdo() {
+    static $pdo = null;
+    if ($pdo !== null) return $pdo;
+    $host = getenv('DB_HOST') ?: 'localhost';
+    $name = getenv('DB_NAME') ?: 'minetv';
+    $user = getenv('DB_USER') ?: 'root';
+    $pass = getenv('DB_PASS') !== false ? getenv('DB_PASS') : '';
+    $pdo = new PDO(
+        "mysql:host={$host};dbname={$name};charset=utf8mb4",
+        $user, $pass,
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]
+    );
+    return $pdo;
+}
+
+// ---- settings do painel (modo db: tabela settings id=1) ----
+function ibo_settings($pdo) {
+    $defaults = [
+        'sigma_url' => '',
+        'sigma_username' => '',
+        'sigma_password' => '',
+        'panel_proxy' => '',
+    ];
+    try {
+        $row = $pdo->query("SELECT * FROM settings WHERE id = 1 LIMIT 1")->fetch();
+    } catch (Exception $e) {
+        $row = false;
+    }
+    if (!$row) return $defaults;
+    foreach ($defaults as $k => $v) {
+        if (isset($row[$k]) && $row[$k] !== '') $defaults[$k] = $row[$k];
+    }
+    return $defaults;
+}
+
+// ---- settings do painel (modo remote: env do serviço) ----
+function ibo_settings_remote() {
+    return [
+        'sigma_url' => getenv('IBO_PANEL_URL') ?: '',
+        'sigma_username' => getenv('IBO_PANEL_USER') ?: '',
+        'sigma_password' => getenv('IBO_PANEL_PASS') ?: '',
+        'panel_proxy' => getenv('IBO_PANEL_PROXY') ?: '',
+    ];
+}
+
+// ---- plano ativo? (mesma regra do CinePlus: config.php user_can_watch) ----
+function ibo_user_can_watch($user) {
+    if (!$user) return false;
+    if (($user['role'] ?? '') === 'admin') return true;
+    if (($user['status'] ?? '') !== 'active') return false;
+    if (empty($user['expires_at'])) return false;
+    return strtotime($user['expires_at']) > time();
+}
+
+// ---- normalização da URL do painel (mesma lógica de config.php) ----
+function ibo_normalize_panel_url($url) {
+    $url = trim((string)$url);
+    if ($url === '') return '';
+    $url = trim($url, " \t\n\r\0\x0B\"'");
+    if (!preg_match('#^https?://#i', $url)) $url = 'http://' . $url;
+    $parsed = parse_url($url);
+    if (empty($parsed['host'])) return $url;
+    $scheme = strtolower($parsed['scheme'] ?? 'http');
+    if (!in_array($scheme, ['http', 'https'], true)) $scheme = 'http';
+    $port = isset($parsed['port']) ? ':' . intval($parsed['port']) : '';
+    return $scheme . '://' . $parsed['host'] . $port;
+}
+
+// ---- base para falar com o painel: proxy (se configurado) ou painel direto ----
+function ibo_panel_base_url($settings) {
+    $proxy = trim((string)($settings['panel_proxy'] ?? ''));
+    if ($proxy !== '') return rtrim($proxy, '/');
+    return ibo_normalize_panel_url($settings['sigma_url'] ?? '');
+}
+
+// ---- URL do player_api.php no painel, com as credenciais DO SERVIDOR ----
+function ibo_sigma_url($settings, $action, $extra = '') {
+    $base = ibo_panel_base_url($settings);
+    $panelParam = '';
+    if (!empty($settings['panel_proxy'])) {
+        $panelParam = '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
+    }
+    return $base . '/player_api.php?username=' . urlencode($settings['sigma_username'])
+        . '&password=' . urlencode($settings['sigma_password'])
+        . '&action=' . $action . $extra . $panelParam;
+}
+
+// ---- URL de stream no painel, com as credenciais DO SERVIDOR ----
+function ibo_panel_stream_url($settings, $kind, $rest) {
+    $base = ibo_panel_base_url($settings);
+    $panelParam = '';
+    if (!empty($settings['panel_proxy'])) {
+        $panelParam = '?panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
+    }
+    return $base . '/' . $kind . '/' . rawurlencode($settings['sigma_username'])
+        . '/' . rawurlencode($settings['sigma_password']) . '/' . $rest . $panelParam;
+}
+
+// ---- GET no painel (corpo inteiro) ----
+function ibo_upstream_get($url, $timeout = 25) {
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, $url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_MAXREDIRS, 5);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_USERAGENT, 'CinePlus-WebPlayer/1.0');
+    curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+    $body = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+    $err = curl_error($ch);
+    curl_close($ch);
+    if ($body === false || $err !== '') return ['error' => true];
+    if ($code >= 400) return ['error' => true];
+    return ['error' => false, 'body' => $body, 'url' => $finalUrl];
+}
+
+// ---- trava simples contra força bruta no shim (não usa a trava do login
+// web — aquela tranca a conta; aqui só segura o IP por 15 min após 10
+// falhas em 10 min). Arquivo em /tmp; nunca guarda senha. ----
+function ibo_bruteforce_blocked() {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $file = sys_get_temp_dir() . '/ibo-shim-fail-' . md5($ip) . '.json';
+    if (!file_exists($file)) return false;
+    $data = json_decode((string)file_get_contents($file), true);
+    if (!is_array($data)) return false;
+    $now = time();
+    $data['times'] = array_values(array_filter($data['times'] ?? [], function ($t) use ($now) { return $t > $now - 600; }));
+    if (count($data['times']) >= 10 && ($data['blocked_until'] ?? 0) > $now) return true;
+    return false;
+}
+
+function ibo_bruteforce_fail() {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $file = sys_get_temp_dir() . '/ibo-shim-fail-' . md5($ip) . '.json';
+    $data = ['times' => [], 'blocked_until' => 0];
+    if (file_exists($file)) {
+        $d = json_decode((string)file_get_contents($file), true);
+        if (is_array($d)) $data = $d;
+    }
+    $data['times'][] = time();
+    if (count($data['times']) >= 10) $data['blocked_until'] = time() + 900;
+    @file_put_contents($file, json_encode($data));
+}
+
+function ibo_bruteforce_reset() {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    @unlink(sys_get_temp_dir() . '/ibo-shim-fail-' . md5($ip) . '.json');
+}
+
+// ---- autenticação: e-mail + senha do CinePlus (+ plano ativo) ----
+// Retorna a linha do usuário ou null. Cache APCu de 5 min (quando houver)
+// para não rodar bcrypt + SELECT a cada segmento .ts do ao vivo.
+function ibo_auth($email, $password) {
+    $email = trim((string)$email);
+    $password = (string)$password;
+    if ($email === '' || $password === '' || ibo_bruteforce_blocked()) return null;
+
+    $mode = getenv('IBO_SHIM_MODE') ?: 'db';
+    if ($mode === 'remote') {
+        return ibo_auth_remote($email, $password);
+    }
+
+    $cacheKey = 'ibo_auth_' . md5(strtolower($email));
+    if (function_exists('apcu_fetch')) {
+        $cached = apcu_fetch($cacheKey);
+        if (is_array($cached) && isset($cached['hash'])) {
+            if (password_verify($password, $cached['hash']) && ibo_user_can_watch($cached['user'])) {
+                return $cached['user'];
+            }
+            ibo_bruteforce_fail();
+            return null;
+        }
+    }
+
+    try {
+        $pdo = ibo_pdo();
+        $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ? LIMIT 1");
+        $stmt->execute([$email]);
+        $user = $stmt->fetch() ?: null;
+    } catch (Exception $e) {
+        return null;
+    }
+    if (!$user || !password_verify($password, $user['password']) || !ibo_user_can_watch($user)) {
+        ibo_bruteforce_fail();
+        return null;
+    }
+    ibo_bruteforce_reset();
+    if (function_exists('apcu_store')) {
+        apcu_store($cacheKey, ['hash' => $user['password'], 'user' => $user], 300);
+    }
+    return $user;
+}
+
+// ---- autenticação remota (modo remote): chama ibo-verify.php no CinePlus.
+// NÃO usar /api/panel/login aqui: aquele endpoint cria sessão, emite token
+// lembrar-de-mim e invalida as outras sessões (sessão única) — cada
+// validação do shim expulsaria o usuário do app web. ----
+function ibo_auth_remote($email, $password) {
+    $url = getenv('IBO_VERIFY_URL') ?: '';
+    $secret = getenv('IBO_VERIFY_SECRET') ?: '';
+    if ($url === '' || $secret === '') return null;
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, $url);
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['email' => $email, 'password' => $password]));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'X-Ibo-Shared-Secret: ' . $secret]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+    $body = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($body === false || $code !== 200) {
+        ibo_bruteforce_fail();
+        return null;
+    }
+    $data = json_decode($body, true);
+    if (!is_array($data) || empty($data['ok']) || empty($data['canWatch'])) {
+        ibo_bruteforce_fail();
+        return null;
+    }
+    ibo_bruteforce_reset();
+    return $data['user'];
+}
+
+// ---- filtro adulto (mesma regra do site: categoria com nome adulto ou
+// item marcado is_adult some). O mapa de categorias vem do painel e fica
+// em cache 1h em /tmp. ----
+function ibo_is_adult_category($name) {
+    return (bool)preg_match('/adult|xxx|porn|erotic|\+?18|rated\s*x/i', (string)$name);
+}
+
+function ibo_category_map($settings, $kind) {
+    $action = $kind === 'live' ? 'get_live_categories' : ($kind === 'vod' ? 'get_vod_categories' : 'get_series_categories');
+    $file = sys_get_temp_dir() . '/ibo-shim-cat-' . $kind . '.json';
+    if (file_exists($file) && (time() - filemtime($file) < 3600)) {
+        $map = json_decode((string)file_get_contents($file), true);
+        if (is_array($map)) return $map;
+    }
+    $res = ibo_upstream_get(ibo_sigma_url($settings, $action), 20);
+    $map = [];
+    if (!$res['error']) {
+        $list = json_decode($res['body'], true);
+        foreach ((array)$list as $c) {
+            if (isset($c['category_id'])) $map[(string)$c['category_id']] = (string)($c['category_name'] ?? '');
+        }
+    }
+    @file_put_contents($file, json_encode($map));
+    return $map;
+}
+
+function ibo_filter_adult_items($items, $kind, $settings) {
+    $cats = ibo_category_map($settings, $kind);
+    $out = [];
+    foreach ((array)$items as $it) {
+        if (!empty($it['is_adult'])) continue;
+        $catId = isset($it['category_id']) ? (string)$it['category_id'] : null;
+        if ($catId !== null && isset($cats[$catId]) && ibo_is_adult_category($cats[$catId])) continue;
+        $out[] = $it;
+    }
+    return array_values($out);
+}
+
+// ---- respostas de erro ----
+function ibo_json_fail($code, $error) {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['ok' => false, 'error' => $error]);
+    exit;
+}
+
+function ibo_text_fail($code, $msg) {
+    http_response_code($code);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $msg;
+    exit;
+}

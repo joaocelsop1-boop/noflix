@@ -3,6 +3,11 @@ FROM php:8.2-apache
 # Extensão MySQL (PDO) usada pelo config.php
 RUN docker-php-ext-install pdo_mysql
 
+# IBO shim (php-backend/ibo-shim/): as URLs de stream chegam sem .php no
+# caminho (/live|movie|series/<e-mail>/<senha>/<resto>) e o .htaccess do
+# shim precisa de mod_rewrite + AllowOverride para reescrevê-las.
+RUN a2enmod rewrite && sed -i 's/AllowOverride None/AllowOverride All/' /etc/apache2/apache2.conf
+
 # Backend PHP (config/api/stream/login/logout/admin/profiles + database.sql)
 COPY . /var/www/html/
 
