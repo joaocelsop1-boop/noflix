@@ -457,6 +457,13 @@ export function Navbar() {
                     >
                       Configurações
                     </Link>
+                    <Link
+                      href={appUrl("/ativar-tv")}
+                      onClick={() => setMenu(null)}
+                      className="block px-4 py-2 text-white/90 transition hover:underline"
+                    >
+                      Ativar minha TV
+                    </Link>
                     {/* tudoTV: liga/desliga o modo TV (navegação por setas
                         + foco 10-foot). Não fecha o menu, para o ✓ ficar
                         visível na hora. */}

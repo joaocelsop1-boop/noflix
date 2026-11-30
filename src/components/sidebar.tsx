@@ -117,6 +117,12 @@ export function Sidebar() {
         >
           Configurações
         </Link>
+        <Link
+          href={appUrl("/ativar-tv")}
+          className="block rounded-md px-3 py-2 text-[14px] text-white/75 transition hover:bg-white/5 hover:text-white"
+        >
+          Ativar minha TV
+        </Link>
         {support && (
           <button
             type="button"
