@@ -34,6 +34,8 @@ services:
       - DB_NAME=${DB_NAME:-minetv}
       - DB_USER=${DB_USER:-noflix}
       - DB_PASS=${DB_PASS:-}
+      - IBO_ACTIVATE_SECRET=${IBO_ACTIVATE_SECRET:-}
+      - IBO_PANEL_BASE_URL=${IBO_PANEL_BASE_URL:-https://paineis.cineplus.shop}
     volumes:
       # Só o cache do catálogo persiste; o código é copiado no build.
       - php-cache:/var/www/html/cache
