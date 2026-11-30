@@ -2,18 +2,18 @@
 /**
  * IBO shim — player_api.php (protocolo Xtream).
  *
- * O app chama: player_api.php?username=<e-mail>&password=<senha>&action=...
- * 1) valida e-mail/senha do CinePlus + plano ativo (401 se inválido/vencido);
- * 2) repassa a chamada ao painel Xtream com as credenciais DO SERVIDOR;
- * 3) devolve o JSON do painel (com o filtro adulto aplicado nas listas).
+ * Suporta:
+ * 1) Login inicial Xtream: player_api.php?username=<e-mail>&password=<senha>
+ *    (action vazia — é assim que Vu Player, IPTV Smarters, XCIPTV e o
+ *    login por portal do IBO validam a conta ao clicar em "Entrar").
+ *    Valida o cliente na tabela users do CinePlus (mesma senha do site,
+ *    bcrypt) e devolve user_info + server_info com a validade do plano.
  *
- * Actions liberadas: só as que o app Ibo Player 3.8 Tmdb usa (vistas no
- * dex). Qualquer outra action cai em 400 — fail closed.
+ * 2) Consultas de catalogo: player_api.php?username=<e-mail>&password=<senha>&action=...
+ *    Repassa a chamada ao painel Xtream com as credenciais DO SERVIDOR;
+ *    o cliente nunca ve a credencial do painel.
  *
- * TV ao vivo: BLOQUEADA (CinePlus só tem filmes e séries). As actions de
- * ao vivo (get_live_categories, get_live_streams, get_short_epg,
- * get_simple_data_table) respondem vazio SEM chamar o painel — a seção
- * de TV ao vivo do app fica vazia.
+ * TV ao vivo: BLOQUEADA (CinePlus so tem filmes e series).
  */
 require_once __DIR__ . '/common.php';
 
@@ -22,20 +22,92 @@ $ALLOWED_ACTIONS = [
     'get_live_categories', 'get_vod_categories', 'get_series_categories',
     'get_series_info', 'get_vod_info', 'get_short_epg', 'get_simple_data_table',
 ];
-// Params extras que o Xtream aceita nestas actions (o resto é descartado).
+// Params extras que o Xtream aceita nestas actions (o resto e descartado).
 $ALLOWED_PARAMS = ['category_id', 'series_id', 'vod_id', 'stream_id'];
 
-$username = $_GET['username'] ?? '';
-$password = $_GET['password'] ?? '';
-$action = $_GET['action'] ?? '';
+$username = trim((string)($_GET['username'] ?? ''));
+$password = (string)($_GET['password'] ?? '');
+$action   = trim((string)($_GET['action'] ?? ''));
 
+// =========================================================================
+// 1) LOGIN INICIAL XTREAM (action vazia)
+// =========================================================================
+if ($action === '') {
+    $user = ibo_auth($username, $password);
+    if (!$user) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-cache');
+        echo json_encode([
+            'user_info' => [
+                'auth' => 0,
+                'status' => 'Disabled',
+                'message' => 'E-mail ou senha incorretos, ou plano expirado.'
+            ]
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $expTimestamp = !empty($user['expires_at']) ? strtotime($user['expires_at']) : (time() + 86400 * 30);
+    $createdTimestamp = !empty($user['created_at']) ? strtotime($user['created_at']) : time();
+
+    // Telas simultaneas: a coluna screens fica na tabela plans (users.plan_id),
+    // nao na tabela users. Sem plano, vale 1.
+    $screens = 1;
+    if (!empty($user['plan_id'])) {
+        try {
+            $stmt = ibo_pdo()->prepare("SELECT screens FROM plans WHERE id = ? LIMIT 1");
+            $stmt->execute([(int)$user['plan_id']]);
+            $row = $stmt->fetch();
+            if ($row && (int)$row['screens'] > 0) $screens = (int)$row['screens'];
+        } catch (Exception $e) {
+            $screens = 1;
+        }
+    }
+
+    $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host  = $_SERVER['HTTP_HOST'] ?? 'cineplus.shop';
+    $port  = ($proto === 'https') ? '443' : '80';
+
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-cache');
+    echo json_encode([
+        'user_info' => [
+            'username' => $user['email'] ?? $username,
+            'password' => $password,
+            'message' => 'CinePlus TV - Conectado com sucesso',
+            'auth' => 1,
+            'status' => 'Active',
+            'exp_date' => (string)$expTimestamp,
+            'is_trial' => (($user['status'] ?? '') === 'trial') ? '1' : '0',
+            'active_cons' => '0',
+            'created_at' => (string)$createdTimestamp,
+            'max_connections' => (string)$screens,
+            'allowed_output_formats' => ['m3u8', 'ts', 'mp4', 'mkv', 'avi']
+        ],
+        'server_info' => [
+            'url' => $host,
+            'port' => $port,
+            'https_port' => '443',
+            'server_protocol' => $proto,
+            'rtmp_port' => '8880',
+            'timezone' => 'America/Sao_Paulo',
+            'timestamp_now' => time(),
+            'time_now' => date('Y-m-d H:i:s')
+        ]
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// =========================================================================
+// 2) VALIDACOES DE ACTIONS
+// =========================================================================
 if (!in_array($action, $ALLOWED_ACTIONS, true)) {
     ibo_json_fail(400, 'action-invalida');
 }
 
 $user = ibo_auth($username, $password);
 if (!$user) {
-    ibo_json_fail(401, 'E-mail ou senha inválidos, ou plano vencido.');
+    ibo_json_fail(401, 'E-mail ou senha invalidos, ou plano vencido.');
 }
 
 $mode = getenv('IBO_SHIM_MODE') ?: 'db';
@@ -60,6 +132,9 @@ if ($action === 'get_short_epg') {
     exit;
 }
 
+// =========================================================================
+// 3) CONSULTA AO PAINEL (COM AS CREDENCIAIS DO SERVIDOR)
+// =========================================================================
 $extra = '';
 foreach ($ALLOWED_PARAMS as $p) {
     if (isset($_GET[$p]) && $_GET[$p] !== '') {
@@ -98,4 +173,4 @@ if ($action === 'get_live_streams') {
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache');
-echo json_encode($data);
+echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
