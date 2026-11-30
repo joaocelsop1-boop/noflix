@@ -64,8 +64,17 @@ if ($action === '') {
         }
     }
 
-    $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $host  = $_SERVER['HTTP_HOST'] ?? 'cineplus.shop';
+    // Host publico: por dentro do Docker o HTTP_HOST chega como "php"
+    // (nome do servico) — o aplicativo usaria isso para montar URLs.
+    // Usa o host encaminhado pelo proxy quando houver; senao, cineplus.shop.
+    $host = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? 'cineplus.shop';
+    if ($host === '' || $host === 'php') $host = 'cineplus.shop';
+    $proto = 'http';
+    if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+        || $host === 'cineplus.shop') {
+        $proto = 'https';
+    }
     $port  = ($proto === 'https') ? '443' : '80';
 
     header('Content-Type: application/json; charset=utf-8');
