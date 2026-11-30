@@ -84,8 +84,11 @@ if (!empty($settings['panel_proxy'])) {
 
 $res = ibo_upstream_get($upstream, 180, 64 * 1024 * 1024);
 if ($res['error']) {
-    error_log('cron-sync-m3u: painel falhou — cache antigo mantido.');
-    m3u_sync_status(false, 'painel falhou: ' . $res['error']);
+    $detail = 'painel falhou: HTTP ' . ($res['code'] ?? '?');
+    if (!empty($res['curl_error'])) $detail .= ' | curl: ' . $res['curl_error'];
+    if (!empty($res['too_big'])) $detail .= ' | resposta > 64 MB';
+    error_log('cron-sync-m3u: painel falhou — cache antigo mantido. ' . $detail);
+    m3u_sync_status(false, $detail);
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(1);

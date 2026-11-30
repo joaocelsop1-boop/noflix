@@ -150,9 +150,9 @@ function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
     $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     $err = curl_error($ch);
     curl_close($ch);
-    if ($tooBig) return ['error' => true, 'too_big' => true];
-    if ($body === false || $err !== '') return ['error' => true];
-    if ($code >= 400) return ['error' => true];
+    if ($tooBig) return ['error' => true, 'too_big' => true, 'code' => $code, 'curl_error' => $err];
+    if ($body === false || $err !== '') return ['error' => true, 'code' => $code, 'curl_error' => $err];
+    if ($code >= 400) return ['error' => true, 'code' => $code, 'curl_error' => $err];
     return ['error' => false, 'body' => $body, 'url' => $finalUrl];
 }
 
