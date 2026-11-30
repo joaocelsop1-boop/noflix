@@ -114,6 +114,11 @@ function shim_rewrite_playlist($text, $playlistUrl, $email, $password) {
 
 function shim_serve_playlist($url, $email, $password) {
     $res = ibo_upstream_get($url, 25);
+    if (!empty($res['too_big'])) {
+        // O painel devolveu o vídeo (não uma playlist) — repassa como vídeo
+        // em blocos, sem guardar em memória.
+        shim_serve_passthrough($url, 'mp4');
+    }
     if ($res['error']) ibo_text_fail(502, 'Playlist indisponivel.');
     header('Content-Type: application/vnd.apple.mpegurl');
     header('Cache-Control: no-cache');
@@ -135,6 +140,11 @@ function shim_serve_passthrough($url, $ext) {
     curl_setopt($ch, CURLOPT_BUFFERSIZE, 262144);
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+    // HEAD é só sonda (o player quer os cabeçalhos): sem NOBODY o curl
+    // baixaria o filme inteiro no servidor antes de responder.
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') {
+        curl_setopt($ch, CURLOPT_NOBODY, true);
+    }
     $rangeHeaders = [];
     if (!empty($_SERVER['HTTP_RANGE'])) $rangeHeaders[] = 'Range: ' . $_SERVER['HTTP_RANGE'];
     if ($rangeHeaders) curl_setopt($ch, CURLOPT_HTTPHEADER, $rangeHeaders);

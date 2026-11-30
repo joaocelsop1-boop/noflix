@@ -122,8 +122,13 @@ function ibo_panel_stream_url($settings, $kind, $rest) {
         . '/' . rawurlencode($settings['sigma_password']) . '/' . $rest . $panelParam;
 }
 
-// ---- GET no painel (corpo inteiro) ----
-function ibo_upstream_get($url, $timeout = 25) {
+// ---- GET no painel (corpo inteiro, com teto) ----
+// O painel devolve o VÍDEO (não uma playlist) quando pedem .m3u8 de filme
+// (Content-Length ~1,9 GB, Content-Type video/mp4). Sem teto, o curl tenta
+// guardar o filme inteiro na RAM e o PHP morre com "Allowed memory size
+// exhausted". Uma playlist tem KBs: acima de 2 MB aborta e avisa (too_big),
+// e quem chamou decide (a playlist do shim repassa como vídeo).
+function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -134,11 +139,18 @@ function ibo_upstream_get($url, $timeout = 25) {
     curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+    $tooBig = false;
+    curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+    curl_setopt($ch, CURLOPT_PROGRESSFUNCTION, function ($ch, $dlTotal, $dlNow) use ($maxBytes, &$tooBig) {
+        if ($dlNow > $maxBytes) { $tooBig = true; return 1; }
+        return 0;
+    });
     $body = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     $err = curl_error($ch);
     curl_close($ch);
+    if ($tooBig) return ['error' => true, 'too_big' => true];
     if ($body === false || $err !== '') return ['error' => true];
     if ($code >= 400) return ['error' => true];
     return ['error' => false, 'body' => $body, 'url' => $finalUrl];
