@@ -47,6 +47,37 @@ function bumpCount(key: "pointerdown" | "click" | "reactClick") {
   }
 }
 
+/* fixbusca-t1 (item 2 — instrumentação, não correção): a anomalia da
+   aba t1 deixou os contadores congelados mesmo após reload, e o código
+   não explica como os ouvintes parariam — o login usa
+   window.location.replace (reload total) e nada remove estes listeners.
+   Para o próximo teste provar em qual camada o toque morre, o watchdog
+   registra que o efeito MONTou (quantas vezes) e um BATIMENTO a cada
+   tick do intervalo (2s): o painel mostra os dois. Montagens 0 =
+   o efeito nunca rodou; batimento parado = o intervalo morreu;
+   montagens ≥1 + batimento fresco + contadores parados = o toque não
+   chega à página (causa fora do código). */
+const WATCHDOG_MOUNTS_KEY = "nf-watchdog-mounts";
+const WATCHDOG_ALIVE_KEY = "nf-watchdog-alive";
+
+function markWatchdogMount() {
+  try {
+    const n = Number(window.sessionStorage.getItem(WATCHDOG_MOUNTS_KEY) ?? "0") || 0;
+    window.sessionStorage.setItem(WATCHDOG_MOUNTS_KEY, String(n + 1));
+    window.sessionStorage.setItem(WATCHDOG_ALIVE_KEY, String(Date.now()));
+  } catch {
+    /* sem marcação, o diagnóstico continua */
+  }
+}
+
+function markWatchdogAlive() {
+  try {
+    window.sessionStorage.setItem(WATCHDOG_ALIVE_KEY, String(Date.now()));
+  } catch {
+    /* ignore */
+  }
+}
+
 function describeElementAt(x: number, y: number): string {
   try {
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
@@ -91,6 +122,7 @@ export function InteractionWatchdog({ children }: { children: ReactNode }) {
   const lastReactClickRef = useRef(0);
 
   useEffect(() => {
+    markWatchdogMount();
     const onPointerDown = (event: PointerEvent) => {
       // Botão direito/meio não gera click — sem filtro, todo
       // clique-direito seria um falso positivo.
@@ -114,6 +146,7 @@ export function InteractionWatchdog({ children }: { children: ReactNode }) {
     };
     window.addEventListener("click", onNativeClick, true);
     const timer = window.setInterval(() => {
+      markWatchdogAlive();
       const pending = pendingRef.current;
       if (!pending) return;
       if (Date.now() - pending.at < DELIVERY_WINDOW_MS) return;

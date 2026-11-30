@@ -38,6 +38,23 @@ function readStr(key: string): string {
   }
 }
 
+/* fixbusca-t1 (item 2): há quanto tempo o watchdog bateu pela última
+   vez — o intervalo dele roda a cada 2s, então "há 2s" é fresco e
+   qualquer valor alto (ou "sem batimento") diz que o efeito/intervalo
+   morreu naquela aba. */
+function watchdogAliveAgo(): string {
+  try {
+    const raw = window.sessionStorage.getItem("nf-watchdog-alive");
+    if (!raw) return "sem batimento";
+    const ms = Date.now() - Number(raw);
+    if (!Number.isFinite(ms) || ms < 0) return "—";
+    if (ms < 1000) return "agora mesmo";
+    return `há ${Math.round(ms / 1000)}s`;
+  } catch {
+    return "—";
+  }
+}
+
 export function NfDiagnostics() {
   const [visible, setVisible] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -134,6 +151,10 @@ export function NfDiagnostics() {
       <p>
         Toques nativos — pointerdown: {counts.pointerdown ?? 0} · click: {counts.click ?? 0} ·
         React onClick: {counts.reactClick ?? 0}
+      </p>
+      <p>
+        Ouvintes: montagens {readStr("nf-watchdog-mounts")} · último batimento:{" "}
+        {watchdogAliveAgo()}
       </p>
       <p>
         Reloads — chunk p/ URL: {readStr("nf-chunk-reload-count:" + window.location.pathname + window.location.search)}{" "}

@@ -95,17 +95,21 @@ function panelPlayUrl(entry: CatalogueEntry): string {
   return appUrl(`/play/0?panel=1&type=${type}&id=${id}&title=${encodeURIComponent(entry.name)}${yearParam}${resumeParam}`);
 }
 
-/** tudoMineTV4 (item 3): mesma regra dos títulos de cartão
- * (captionTitleClass em panel-home.tsx) — até 3 linhas no celular, sem
- * cortar palavra com "…" numa só linha; título longo usa fonte menor.
- * No desktop volta a 1 linha com "…" (igual aos cartões). A meta abaixo
- * continua em 1 linha (é só ano/tipo). */
+/** fixbusca-t1: mesma regra dos títulos de cartão (captionTitleClass em
+ * panel-home.tsx) — até 3 linhas, sem cortar palavra com "…" numa só
+ * linha; título longo usa fonte menor. ANTES, o `md:line-clamp-none
+ * md:truncate` voltava a 1 linha no desktop (≥768px) — e o teste ao
+ * vivo a 980px mostrou o corte no meio da palavra ("Patrulha Canina:
+ * Uma Avent…") mesmo com `line-clamp-3` no DOM: a variante md
+ * desligava o clamp. Agora o clamp de 3 linhas vale no celular E no
+ * desktop. Os cartões mantêm a regra deles (1 linha no desktop) — não
+ * mexido. A meta abaixo continua em 1 linha (é só ano/tipo). */
 function topTitleClass(name: string): string {
   if (name.length > 45)
-    return "block line-clamp-3 text-[12px] font-medium leading-snug text-white md:line-clamp-none md:truncate md:text-sm";
+    return "block line-clamp-3 text-[12px] font-medium leading-snug text-white md:text-sm";
   if (name.length > 30)
-    return "block line-clamp-3 text-[13px] font-medium leading-snug text-white md:line-clamp-none md:truncate md:text-sm";
-  return "block line-clamp-3 text-sm font-medium leading-snug text-white md:line-clamp-none md:truncate";
+    return "block line-clamp-3 text-[13px] font-medium leading-snug text-white md:text-sm";
+  return "block line-clamp-3 text-sm font-medium leading-snug text-white";
 }
 
 /**
