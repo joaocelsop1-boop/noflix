@@ -23,7 +23,7 @@ const ENDPOINT = apiUrl("/php/ibo-shim/activate.php");
 const ERROR_PT: Record<string, string> = {
   "not-logged-in": "Faça login para ativar sua TV.",
   "plan-inactive": "Seu plano está vencido ou inativo. Renove o plano para ativar a TV.",
-  "invalid-mac": "MAC inválido. Confira os 12 caracteres que aparecem no app da TV.",
+  "invalid-mac": "MAC inválido. Confira o MAC que aparece no app da TV (12 ou 16 caracteres).",
   "mac-taken": "Este MAC já está ativado em outra conta.",
   "limit-reached": "Seu plano já tem o número máximo de TVs ativadas.",
   "pool-empty": "Sem linhas disponíveis no momento. Fale com o suporte.",
@@ -35,7 +35,7 @@ const ERROR_PT: Record<string, string> = {
 };
 
 function formatMacInput(value: string): string {
-  const hex = value.replace(/[^0-9A-Fa-f]/g, "").toUpperCase().slice(0, 12);
+  const hex = value.replace(/[^0-9A-Fa-f]/g, "").toUpperCase().slice(0, 16);
   const parts: string[] = [];
   for (let i = 0; i < hex.length; i += 2) parts.push(hex.slice(i, i + 2));
   return parts.join(":");
@@ -87,7 +87,8 @@ export function ActivateTvScreen() {
 
   async function activate(targetMac: string) {
     const clean = formatMacInput(targetMac);
-    if (clean.replace(/:/g, "").length !== 12) {
+    const hexLen = clean.replace(/:/g, "").length;
+    if (hexLen < 12 || hexLen > 16) {
       setMessage({ kind: "err", text: ERROR_PT["invalid-mac"] });
       return;
     }
@@ -138,8 +139,8 @@ export function ActivateTvScreen() {
 
         <div className="mt-4 rounded-md border border-white/10 bg-white/5 px-4 py-3 text-[13px] leading-relaxed text-white/70">
           Onde acho o MAC? No app IBO da TV, o MAC aparece na tela inicial
-          ou nas configurações do app. São 12 letras e números, com ou sem
-          os dois-pontos.
+          ou nas configurações do app. São 12 ou 16 letras e números, com
+          ou sem os dois-pontos.
         </div>
 
         {loading && <p className="mt-6 text-[14px] text-white/60">Carregando…</p>}
@@ -223,7 +224,7 @@ export function ActivateTvScreen() {
                 id="mac"
                 value={mac}
                 onChange={(e) => setMac(formatMacInput(e.target.value))}
-                placeholder="AA:BB:CC:DD:EE:FF"
+                placeholder="AA:BB:CC:DD:EE:FF:GG:HH"
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
@@ -231,7 +232,11 @@ export function ActivateTvScreen() {
               />
               <button
                 type="submit"
-                disabled={busy || mac.replace(/:/g, "").length !== 12}
+                disabled={
+                  busy ||
+                  mac.replace(/:/g, "").length < 12 ||
+                  mac.replace(/:/g, "").length > 16
+                }
                 className="mt-3 inline-flex rounded-full btn-neon px-6 py-2.5 text-[15px] font-bold disabled:opacity-40"
               >
                 {busy ? "Ativando…" : "Ativar TV"}

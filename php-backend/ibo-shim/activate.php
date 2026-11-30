@@ -40,9 +40,17 @@ function ibo_act_fail($code, $error) {
 
 function ibo_act_normalize_mac($raw) {
     $hex = preg_replace('/[^0-9A-Fa-f]/', '', (string)$raw);
-    if ($hex === null || strlen($hex) !== 12 || !ctype_xdigit($hex)) return null;
+    if ($hex === null || !ctype_xdigit($hex)) return null;
+    $len = strlen($hex);
+    // 12 hex = MAC tradicional (6 pares); 16 hex = MAC que o app mostra
+    // (derivado do Android ID, 8 pares). O getappuser do painel deriva o
+    // MAC do Android ID e é esse formato que aparece na tela do app —
+    // aceitar só 12 rejeitaria todo aparelho real. Aceita 12–16 (15 =
+    // Android ID com zero à esquerda cortado). A formatação replica a do
+    // getappuser (":" a cada 2 caracteres).
+    if ($len < 12 || $len > 16) return null;
     $hex = strtoupper($hex);
-    return substr($hex, 0, 2) . ':' . substr($hex, 2, 2) . ':' . substr($hex, 4, 2) . ':' . substr($hex, 6, 2) . ':' . substr($hex, 8, 2) . ':' . substr($hex, 10, 2);
+    return implode(':', str_split($hex, 2));
 }
 
 function ibo_act_ensure_schema($pdo) {
@@ -52,7 +60,7 @@ function ibo_act_ensure_schema($pdo) {
         . "username VARCHAR(100) NOT NULL,"
         . "password VARCHAR(100) NOT NULL,"
         . "status VARCHAR(10) NOT NULL DEFAULT 'free',"
-        . "assigned_mac VARCHAR(17) NULL,"
+        . "assigned_mac VARCHAR(23) NULL,"
         . "assigned_email VARCHAR(255) NULL,"
         . "assigned_at DATETIME NULL,"
         . "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
@@ -63,7 +71,7 @@ function ibo_act_ensure_schema($pdo) {
         . "id INT AUTO_INCREMENT PRIMARY KEY,"
         . "user_id INT NOT NULL,"
         . "email VARCHAR(255) NOT NULL,"
-        . "mac VARCHAR(17) NOT NULL,"
+        . "mac VARCHAR(23) NOT NULL,"
         . "line_id INT NULL,"
         . "expire_date DATE NOT NULL,"
         . "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
@@ -71,6 +79,10 @@ function ibo_act_ensure_schema($pdo) {
         . "UNIQUE KEY uq_ibo_activations_mac (mac),"
         . "INDEX idx_ibo_activations_user (user_id)"
         . ") ENGINE=InnoDB");
+    // Tabelas criadas antes da correção tinham VARCHAR(17) (só 6 pares);
+    // o MAC do app tem 8 pares (23 caracteres). Alarga sem recriar.
+    $pdo->exec("ALTER TABLE ibo_lines MODIFY COLUMN assigned_mac VARCHAR(23) NULL");
+    $pdo->exec("ALTER TABLE ibo_activations MODIFY COLUMN mac VARCHAR(23) NOT NULL");
 }
 
 function ibo_act_panel_base() {

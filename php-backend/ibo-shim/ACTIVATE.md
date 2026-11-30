@@ -18,7 +18,10 @@ madrugada.
 ## Fluxo (POST)
 
 1. Sessão do site (`current_user`) + plano ativo (`user_can_watch`).
-2. MAC normalizado para `AA:BB:CC:DD:EE:FF` (aceita com/sem `:`, minúsculo).
+2. MAC normalizado para `AA:BB:CC:DD:EE:FF` ou `AA:BB:CC:DD:EE:FF:GG:HH`
+   (12–16 hex; aceita com/sem `:`, minúsculo). O app mostra o MAC derivado
+   do Android ID (8 pares, 16 hex) — a ponte aceitava só 12 e rejeitaria
+   todo aparelho real; corrigido em 30/11.
 3. MAC já ativado pelo mesmo usuário → **reutiliza a linha** e só atualiza
    a validade no painel (não consome linha nova). MAC de outro usuário →
    `409 mac-taken`.
