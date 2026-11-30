@@ -18,6 +18,10 @@
  */
 require_once __DIR__ . '/common.php';
 
+// A lista do painel passa de 64 MB; a reescrita segura ~4x o tamanho em
+// memória, então o teto aqui é 512 MB.
+if (function_exists('ini_set')) @ini_set('memory_limit', '512M');
+
 $username = $_GET['username'] ?? '';
 $password = $_GET['password'] ?? '';
 
@@ -64,13 +68,13 @@ if (!empty($settings['panel_proxy'])) {
     $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
 }
 
-$res = ibo_upstream_get($upstream, 60, 64 * 1024 * 1024); // M3U completa (41 mil filmes + series) tem ~15 MB: o teto padrao de 2 MB abortava e virava 502. get.php devolve lista em texto, nunca video, entao o teto alto e seguro.
+$res = ibo_upstream_get($upstream, 60, 256 * 1024 * 1024); // A lista do painel passa de 64 MB (medido 30/11: o download foi cortado no teto de 64 MB com HTTP 200). get.php devolve lista em texto, nunca video, entao o teto alto e seguro.
 if ($res['error']) {
     // Deixa o motivo no arquivo de status (mesmo que o cron usa), para
     // diagnosticar sem abrir o terminal do container.
     $detail = 'ao vivo falhou: HTTP ' . ($res['code'] ?? '?');
     if (!empty($res['curl_error'])) $detail .= ' | curl: ' . $res['curl_error'];
-    if (!empty($res['too_big'])) $detail .= ' | resposta > 64 MB';
+    if (!empty($res['too_big'])) $detail .= ' | resposta > 256 MB';
     @file_put_contents(__DIR__ . '/../cache/m3u-sync-status.json', json_encode([
         'ok' => false,
         'at' => gmdate('Y-m-d H:i:s') . ' UTC',

@@ -38,6 +38,10 @@ if (php_sapi_name() !== 'cli') {
 require_once __DIR__ . '/ibo-shim/common.php';
 
 if (function_exists('set_time_limit')) set_time_limit(0);
+// A lista do painel passa de 64 MB (medido 30/11: o download foi cortado
+// no teto de 64 MB com HTTP 200). A reescrita segura ~4x o tamanho em
+// memória (corpo + linhas + saída), então 512 MB de teto.
+if (function_exists('ini_set')) @ini_set('memory_limit', '512M');
 
 $startedAt = microtime(true);
 
@@ -82,11 +86,11 @@ if (!empty($settings['panel_proxy'])) {
     $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
 }
 
-$res = ibo_upstream_get($upstream, 180, 64 * 1024 * 1024);
+$res = ibo_upstream_get($upstream, 180, 256 * 1024 * 1024);
 if ($res['error']) {
     $detail = 'painel falhou: HTTP ' . ($res['code'] ?? '?');
     if (!empty($res['curl_error'])) $detail .= ' | curl: ' . $res['curl_error'];
-    if (!empty($res['too_big'])) $detail .= ' | resposta > 64 MB';
+    if (!empty($res['too_big'])) $detail .= ' | resposta > 256 MB';
     error_log('cron-sync-m3u: painel falhou — cache antigo mantido. ' . $detail);
     m3u_sync_status(false, $detail);
     flock($lock, LOCK_UN);
