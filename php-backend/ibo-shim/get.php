@@ -10,6 +10,11 @@
  */
 require_once __DIR__ . '/common.php';
 
+// A lista completa (~15 MB) demora mais que os 30 s padrao do PHP para
+// baixar pelo proxy e reescrever: sem isso o processo morre com 500.
+set_time_limit(120);
+ini_set('memory_limit', '256M');
+
 $username = $_GET['username'] ?? '';
 $password = $_GET['password'] ?? '';
 
