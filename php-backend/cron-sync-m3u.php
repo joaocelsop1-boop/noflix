@@ -46,8 +46,21 @@ $startedAt = microtime(true);
 $lockFile = __DIR__ . '/cache/m3u-sync.lock';
 if (!is_dir(__DIR__ . '/cache')) @mkdir(__DIR__ . '/cache', 0777, true);
 $lock = @fopen($lockFile, 'c');
+// Grava o status da última execução em cache/m3u-sync-status.json, para
+// conferir de fora se o build rodou (o error_log do container não é
+// visível daqui). Chamado em cada saída.
+function m3u_sync_status($ok, $detail) {
+    $file = __DIR__ . '/cache/m3u-sync-status.json';
+    @file_put_contents($file, json_encode([
+        'ok' => $ok,
+        'at' => gmdate('Y-m-d H:i:s') . ' UTC',
+        'detail' => $detail,
+    ], JSON_UNESCAPED_SLASHES));
+}
+
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     error_log('cron-sync-m3u: ja rodando — saindo.');
+    m3u_sync_status(false, 'ja rodando');
     exit(0);
 }
 
@@ -55,6 +68,7 @@ $mode = getenv('IBO_SHIM_MODE') ?: 'db';
 $settings = ($mode === 'remote') ? ibo_settings_remote() : ibo_settings(ibo_pdo());
 if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || ibo_panel_base_url($settings) === '') {
     error_log('cron-sync-m3u: servidor IPTV nao configurado.');
+    m3u_sync_status(false, 'servidor IPTV nao configurado');
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(1);
@@ -71,6 +85,7 @@ if (!empty($settings['panel_proxy'])) {
 $res = ibo_upstream_get($upstream, 180, 64 * 1024 * 1024);
 if ($res['error']) {
     error_log('cron-sync-m3u: painel falhou — cache antigo mantido.');
+    m3u_sync_status(false, 'painel falhou: ' . $res['error']);
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(1);
@@ -82,6 +97,7 @@ $rewritten = ibo_rewrite_m3u($res['body'], $panelHost, $realHost, '&u=__U__&p=__
 
 if (substr(ltrim($rewritten), 0, 7) !== '#EXTM3U') {
     error_log('cron-sync-m3u: resposta do painel nao e M3U — cache antigo mantido.');
+    m3u_sync_status(false, 'resposta do painel nao e M3U');
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(1);
@@ -91,6 +107,7 @@ $tmp = IBO_M3U_CACHE_FILE . '.tmp.' . getmypid();
 if (@file_put_contents($tmp, $rewritten, LOCK_EX) === false || !@rename($tmp, IBO_M3U_CACHE_FILE)) {
     @unlink($tmp);
     error_log('cron-sync-m3u: nao consegui gravar o cache.');
+    m3u_sync_status(false, 'nao consegui gravar o cache');
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(1);
@@ -98,6 +115,7 @@ if (@file_put_contents($tmp, $rewritten, LOCK_EX) === false || !@rename($tmp, IB
 
 $secs = (int)round(microtime(true) - $startedAt);
 $lines = substr_count($rewritten, "\n") + 1;
+m3u_sync_status(true, $lines . ' linhas, ' . round(strlen($rewritten) / 1048576, 1) . ' MB em ' . $secs . 's');
 error_log('cron-sync-m3u: OK ' . $lines . ' linhas, ' . round(strlen($rewritten) / 1048576, 1) . ' MB em ' . $secs . 's.');
 flock($lock, LOCK_UN);
 fclose($lock);

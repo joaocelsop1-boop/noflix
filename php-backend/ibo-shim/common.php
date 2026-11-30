@@ -199,7 +199,7 @@ function ibo_rewrite_m3u($body, $panelHost, $realHost, $cred) {
 function ibo_m3u_refresh_background() {
     $script = __DIR__ . '/../cron-sync-m3u.php';
     if (!is_file($script) || !function_exists('exec')) return false;
-    $cmd = 'nohup php ' . escapeshellarg($script) . ' < /dev/null > /dev/null 2>&1 &';
+    $cmd = 'setsid nohup php ' . escapeshellarg($script) . ' < /dev/null > /dev/null 2>&1 &';
     @exec($cmd);
     return true;
 }
