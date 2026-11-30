@@ -34,7 +34,7 @@ if (!empty($settings['panel_proxy'])) {
     $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
 }
 
-$res = ibo_upstream_get($upstream, 60);
+$res = ibo_upstream_get($upstream, 60, 64 * 1024 * 1024); // M3U completa (41 mil filmes + series) tem ~15 MB: o teto padrao de 2 MB abortava e virava 502. get.php devolve lista em texto, nunca video, entao o teto alto e seguro.
 if ($res['error']) {
     ibo_text_fail(502, 'Playlist indisponivel.');
 }
