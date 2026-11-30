@@ -17,6 +17,11 @@
  */
 require_once __DIR__ . '/common.php';
 
+if (function_exists('ini_set')) {
+    @ini_set('memory_limit', '512M');
+    @ini_set('max_execution_time', '120');
+}
+
 $ALLOWED_ACTIONS = [
     'get_live_streams', 'get_vod_streams', 'get_series',
     'get_live_categories', 'get_vod_categories', 'get_series_categories',
@@ -151,8 +156,10 @@ foreach ($ALLOWED_PARAMS as $p) {
     }
 }
 
-$timeout = in_array($action, ['get_live_streams', 'get_vod_streams', 'get_series'], true) ? 60 : 20;
-$res = ibo_upstream_get(ibo_sigma_url($settings, $action, $extra), $timeout);
+$timeout = in_array($action, ['get_live_streams', 'get_vod_streams', 'get_series'], true) ? 90 : 25;
+// Libera até 128 MB para filmes e séries (o padrão era só 2 MB)
+$maxBytes = in_array($action, ['get_vod_streams', 'get_series'], true) ? (128 * 1024 * 1024) : 2097152;
+$res = ibo_upstream_get(ibo_sigma_url($settings, $action, $extra), $timeout, $maxBytes);
 if ($res['error']) {
     ibo_json_fail(502, 'panel-unavailable');
 }
