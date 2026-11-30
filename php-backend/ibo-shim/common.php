@@ -156,6 +156,54 @@ function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
     return ['error' => false, 'body' => $body, 'url' => $finalUrl];
 }
 
+// ---- lista M3U: reescrita + cache em arquivo ----
+// A lista completa (~15 MB) leva 30-60 s para o painel gerar, e nenhum
+// pedido HTTP através do /app/php/* sobrevive mais que ~30 s (o proxy na
+// frente corta a resposta — diag_sleep=35 provou isso em 30/11: o processo
+// morre aos 30 s mesmo só dormindo, sem painel e sem memória). Por isso a
+// lista NÃO é buscada ao vivo no pedido: o cron CLI (cron-sync-m3u.php,
+// sem limite de tempo) busca e grava o cache, e o get.php serve o cache
+// (rápido, < 1 s) com as credenciais do cliente substituídas.
+// O cache guarda '&u=__U__&p=__P__' no lugar das credenciais.
+define('IBO_M3U_CACHE_FILE', __DIR__ . '/../cache/m3u-plus.txt');
+define('IBO_M3U_CACHE_TTL', 3600); // 1 h; servido mesmo vencido enquanto o refresh roda
+
+// Reescreve o corpo da M3U do painel: tira o ao vivo e aponta os streams
+// para o stream.php do shim. $cred é '&u=...&p=...' (ou os placeholders).
+function ibo_rewrite_m3u($body, $panelHost, $realHost, $cred) {
+    $lines = explode("\n", $body);
+    $out = [];
+    $pendingExtinf = null;
+    foreach ($lines as $line) {
+        $line = rtrim($line, "\r");
+        // Sem TV ao vivo no CinePlus: descarta o canal ao vivo e o #EXTINF dele.
+        if (strpos($line, '#EXTINF') === 0) { $pendingExtinf = $line; continue; }
+        if ($pendingExtinf !== null) {
+            if (preg_match('#^https?://[^/]+/live/#i', $line)) { $pendingExtinf = null; continue; }
+            $out[] = $pendingExtinf;
+            $pendingExtinf = null;
+        }
+        if (preg_match('#^https?://([^/]+)/((live|movie|series)/[^/]+/[^/]+/.+)$#i', $line, $m)) {
+            $host = strtolower($m[1]);
+            if ($host === strtolower((string)$panelHost) || $host === strtolower((string)$realHost)) {
+                $line = 'stream.php?seg=' . rawurlencode($m[2]) . $cred;
+            }
+        }
+        $out[] = $line;
+    }
+    return implode("\n", $out);
+}
+
+// Dispara o refresh do cache em 2º plano (não espera). O processo CLI não
+// tem o corte de 30 s do HTTP. Trava por arquivo: um refresh por vez.
+function ibo_m3u_refresh_background() {
+    $script = __DIR__ . '/../cron-sync-m3u.php';
+    if (!is_file($script) || !function_exists('exec')) return false;
+    $cmd = 'nohup php ' . escapeshellarg($script) . ' < /dev/null > /dev/null 2>&1 &';
+    @exec($cmd);
+    return true;
+}
+
 // ---- trava simples contra força bruta no shim (não usa a trava do login
 // web — aquela tranca a conta; aqui só segura o IP por 15 min após 10
 // falhas em 10 min). Arquivo em /tmp; nunca guarda senha. ----

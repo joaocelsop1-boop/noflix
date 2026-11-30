@@ -1,0 +1,104 @@
+<?php
+/**
+ * CinePlus - Cron de sync da lista M3U do painel (30/11/2026)
+ *
+ * POR QUE EXISTE: a lista completa (41 mil filmes + 1,3 mil séries,
+ * ~15 MB) leva 30-60 s para o painel gerar, e nenhum pedido HTTP
+ * através do /app/php/* sobrevive mais que ~30 s (o proxy na frente
+ * corta a resposta — provado com diag_sleep=35 em 30/11). Por isso a
+ * lista é construída AQUI, via CLI (sem limite de tempo), e gravada em
+ * cache/m3u-plus.txt; o get.php do shim só serve o cache (< 1 s).
+ *
+ * O QUE FAZ:
+ *   1. busca a m3u_plus AO VIVO no painel (via o proxy, até 180 s);
+ *   2. reescreve os streams para stream.php (mesma regra do get.php),
+ *      com placeholders __U__/__P__ no lugar das credenciais do
+ *      cliente — o get.php substitui na hora de servir;
+ *   3. grava atomicamente em cache/m3u-plus.txt (temp + rename);
+ *   4. se o painel falhar, o cache antigo é mantido (nada é apagado).
+ *
+ * USO (crontab no host, a cada 30 min — o container PHP NÃO roda cron
+ * sozinho; o nome do container varia por deploy no Coolify):
+ *   0,30 * * * * docker exec $(docker ps --filter name=php --format '{{.Names}}' | head -1) php /var/www/html/cron-sync-m3u.php
+ *
+ * O get.php também dispara este script em 2º plano quando o cache está
+ * vencido ou ausente, então o agendamento só garante a atualização
+ * mesmo sem ninguém abrindo o app.
+ *
+ * SÓ CLI: chamado por HTTP devolve 403. Não recebe parâmetro, não
+ * devolve segredo (a senha do painel nunca vai para o log).
+ */
+
+// Trava CLI — nunca roda pelo navegador.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    die('Somente via CLI (cron).');
+}
+
+require_once __DIR__ . '/ibo-shim/common.php';
+
+if (function_exists('set_time_limit')) set_time_limit(0);
+
+$startedAt = microtime(true);
+
+// Trava por arquivo: um sync por vez (o get.php pode disparar em
+// paralelo com o cron). Se a trava existir e tiver < 10 min, sai.
+$lockFile = __DIR__ . '/cache/m3u-sync.lock';
+if (!is_dir(__DIR__ . '/cache')) @mkdir(__DIR__ . '/cache', 0777, true);
+$lock = @fopen($lockFile, 'c');
+if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+    error_log('cron-sync-m3u: ja rodando — saindo.');
+    exit(0);
+}
+
+$mode = getenv('IBO_SHIM_MODE') ?: 'db';
+$settings = ($mode === 'remote') ? ibo_settings_remote() : ibo_settings(ibo_pdo());
+if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || ibo_panel_base_url($settings) === '') {
+    error_log('cron-sync-m3u: servidor IPTV nao configurado.');
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    exit(1);
+}
+
+$upstream = ibo_panel_base_url($settings)
+    . '/get.php?username=' . urlencode($settings['sigma_username'])
+    . '&password=' . urlencode($settings['sigma_password'])
+    . '&type=m3u_plus&output=ts';
+if (!empty($settings['panel_proxy'])) {
+    $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
+}
+
+$res = ibo_upstream_get($upstream, 180, 64 * 1024 * 1024);
+if ($res['error']) {
+    error_log('cron-sync-m3u: painel falhou — cache antigo mantido.');
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    exit(1);
+}
+
+$panelHost = parse_url(ibo_panel_base_url($settings), PHP_URL_HOST);
+$realHost = parse_url(ibo_normalize_panel_url($settings['sigma_url'] ?? ''), PHP_URL_HOST);
+$rewritten = ibo_rewrite_m3u($res['body'], $panelHost, $realHost, '&u=__U__&p=__P__');
+
+if (substr(ltrim($rewritten), 0, 7) !== '#EXTM3U') {
+    error_log('cron-sync-m3u: resposta do painel nao e M3U — cache antigo mantido.');
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    exit(1);
+}
+
+$tmp = IBO_M3U_CACHE_FILE . '.tmp.' . getmypid();
+if (@file_put_contents($tmp, $rewritten, LOCK_EX) === false || !@rename($tmp, IBO_M3U_CACHE_FILE)) {
+    @unlink($tmp);
+    error_log('cron-sync-m3u: nao consegui gravar o cache.');
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    exit(1);
+}
+
+$secs = (int)round(microtime(true) - $startedAt);
+$lines = substr_count($rewritten, "\n") + 1;
+error_log('cron-sync-m3u: OK ' . $lines . ' linhas, ' . round(strlen($rewritten) / 1048576, 1) . ' MB em ' . $secs . 's.');
+flock($lock, LOCK_UN);
+fclose($lock);
+exit(0);

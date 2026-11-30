@@ -4,34 +4,19 @@
  *
  * O app (ou outro player) chama:
  *   get.php?username=<e-mail>&password=<senha>&type=m3u_plus&output=ts
- * Valida e-mail/senha do CinePlus + plano ativo, busca a M3U no painel
- * com as credenciais DO SERVIDOR e reescreve todas as URLs dos streams
- * para passarem por stream.php (com as credenciais do cliente).
+ * Valida e-mail/senha do CinePlus + plano ativo e devolve a M3U com os
+ * streams reescritos para stream.php (com as credenciais do cliente).
+ *
+ * A lista NÃO é buscada ao vivo no pedido: o painel leva 30-60 s para
+ * gerá-la e nenhum pedido HTTP através do /app/php/* sobrevive mais que
+ * ~30 s (o proxy na frente corta a resposta). O cron CLI
+ * (cron-sync-m3u.php, sem limite de tempo) busca e grava o cache em
+ * cache/m3u-plus.txt; aqui só servimos o cache (rápido, < 1 s). Se o
+ * cache estiver vencido, servimos ele mesmo assim e disparamos o refresh
+ * em 2º plano. Só sem cache nenhum é que tentamos a busca ao vivo (que
+ * pode morrer no corte de 30 s e virar 502).
  */
 require_once __DIR__ . '/common.php';
-
-// DIAGNÓSTICO TEMPORÁRIO (?diag_sleep=N): dorme N segundos e devolve o
-// tempo sobrevivido + limites em vigor. Serve para descobrir onde está o
-// corte de 30 s (PHP, proxy ou painel). Remover depois do diagnóstico.
-if (isset($_GET['diag_sleep'])) {
-    set_time_limit(120);
-    $n = max(0, min(120, (int)$_GET['diag_sleep']));
-    $t0 = microtime(true);
-    sleep($n);
-    header('Content-Type: application/json');
-    echo json_encode([
-        'survived_s' => round(microtime(true) - $t0, 2),
-        'max_execution_time' => ini_get('max_execution_time'),
-        'memory_limit' => ini_get('memory_limit'),
-        'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 1),
-    ]);
-    exit;
-}
-
-// A lista completa (~15 MB) demora mais que os 30 s padrao do PHP para
-// baixar pelo proxy e reescrever: sem isso o processo morre com 500.
-set_time_limit(120);
-ini_set('memory_limit', '256M');
 
 $username = $_GET['username'] ?? '';
 $password = $_GET['password'] ?? '';
@@ -40,6 +25,28 @@ $user = ibo_auth($username, $password);
 if (!$user) {
     ibo_text_fail(403, 'Plano inativo ou vencido.');
 }
+
+$cred = '&u=' . rawurlencode($username) . '&p=' . rawurlencode($password);
+
+// ---- caminho rápido: cache em arquivo ----
+$cacheFile = IBO_M3U_CACHE_FILE;
+if (is_file($cacheFile) && filesize($cacheFile) > 1000) {
+    $age = time() - (int)filemtime($cacheFile);
+    if ($age > IBO_M3U_CACHE_TTL) {
+        // Vencido: serve o velho e atualiza em 2º plano.
+        ibo_m3u_refresh_background();
+    }
+    $cached = file_get_contents($cacheFile);
+    if ($cached !== false && $cached !== '') {
+        header('Content-Type: application/x-mpegurl; charset=utf-8');
+        header('Cache-Control: no-cache');
+        echo str_replace(['__U__', '__P__'], [rawurlencode($username), rawurlencode($password)], $cached);
+        exit;
+    }
+}
+
+// ---- sem cache: dispara a construção e tenta a busca ao vivo ----
+ibo_m3u_refresh_background();
 
 $mode = getenv('IBO_SHIM_MODE') ?: 'db';
 $settings = ($mode === 'remote') ? ibo_settings_remote() : ibo_settings(ibo_pdo());
@@ -64,29 +71,7 @@ if ($res['error']) {
 
 $panelHost = parse_url(ibo_panel_base_url($settings), PHP_URL_HOST);
 $realHost = parse_url(ibo_normalize_panel_url($settings['sigma_url'] ?? ''), PHP_URL_HOST);
-$cred = '&u=' . rawurlencode($username) . '&p=' . rawurlencode($password);
-
-$lines = explode("\n", $res['body']);
-$out = [];
-$pendingExtinf = null;
-foreach ($lines as $line) {
-    $line = rtrim($line, "\r");
-    // Sem TV ao vivo no CinePlus: descarta o canal ao vivo e o #EXTINF dele.
-    if (strpos($line, '#EXTINF') === 0) { $pendingExtinf = $line; continue; }
-    if ($pendingExtinf !== null) {
-        if (preg_match('#^https?://[^/]+/live/#i', $line)) { $pendingExtinf = null; continue; }
-        $out[] = $pendingExtinf;
-        $pendingExtinf = null;
-    }
-    if (preg_match('#^https?://([^/]+)/((live|movie|series)/[^/]+/[^/]+/.+)$#i', $line, $m)) {
-        $host = strtolower($m[1]);
-        if ($host === strtolower((string)$panelHost) || $host === strtolower((string)$realHost)) {
-            $line = 'stream.php?seg=' . rawurlencode($m[2]) . $cred;
-        }
-    }
-    $out[] = $line;
-}
 
 header('Content-Type: application/x-mpegurl; charset=utf-8');
 header('Cache-Control: no-cache');
-echo implode("\n", $out);
+echo ibo_rewrite_m3u($res['body'], $panelHost, $realHost, $cred);
