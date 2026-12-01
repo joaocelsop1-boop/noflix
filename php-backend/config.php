@@ -284,20 +284,35 @@ function revoke_session_token($pdo, $userId, $token) {
 }
 
 // Gera um token novo, registra como sessão do usuário e devolve. Chamado
-// no login. Se as sessões ativas já estão no limite do plano, apaga a(s)
+// no login. Se as sessões DO SITE já estão no limite do plano, apaga a(s)
 // mais antiga(s) (last_seen_at) até caber a nova — para limite 1 o
 // comportamento é idêntico ao antigo: a nova sessão expulsa a antiga.
+// As linhas de aparelho do shim (device_label 'apk:...') NUNCA entram
+// na conta nem são apagadas aqui (ver mint_session_token): elas pertencem
+// à trava de telas do aplicativo/TV e o login do site não pode
+// destruí-las.
 function mint_session_token($pdo, $userId, $deviceLabel = null) {
     $token = bin2hex(random_bytes(32));
     try {
         ensure_sessions_schema($pdo);
         $limit = user_screens_limit($pdo, $userId);
-        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ?");
+        // Conta e expulsa SÓ as sessões DO SITE (device_label NULL ou sem
+        // o prefixo 'apk:'). As linhas de aparelho do shim
+        // (device_label 'apk:...') NUNCA entram na conta e NUNCA são
+        // apagadas aqui — elas pertencem à trava de telas do
+        // aplicativo/TV. BUG 01/12: o login do site contava TODAS as
+        // linhas e apagava as mais antigas sem filtrar — o site logando
+        // depois dos apps apagava as sessões de aparelho e o banco só
+        // ficava com a linha do site (device_label NULL), então a trava
+        // nunca via mais de 1 sessão e nada bloqueava. O comportamento
+        // de sessão única do site é mantido: um login novo no site
+        // continua expulsando a sessão antiga DO SITE.
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%')");
         $countStmt->execute([intval($userId)]);
         $count = (int)$countStmt->fetchColumn();
         if ($count >= $limit) {
             $excess = $count - $limit + 1;
-            $oldStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
+            $oldStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%') ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
             $oldStmt->execute([intval($userId)]);
             $oldRows = $oldStmt->fetchAll();
             foreach ($oldRows as $oldRow) {
@@ -879,10 +894,14 @@ function current_user($pdo) {
         // Migração graciosa: sessão legada (token bate com a coluna
         // users.session_token, sem linha em user_sessions — quem estava
         // logado antes do deploy). Auto-registra sem derrubar ninguém,
-        // se ainda couber no limite do plano.
+        // se ainda couber no limite do plano. Conta SÓ as sessões do
+        // site (mesma regra do mint_session_token): as linhas de
+        // aparelho do shim ('apk:...') não contam aqui — senão uma
+        // sessão de TV ativa impediria o site de restaurar a própria
+        // sessão legada.
         if (hash_equals($dbToken, $sessToken)) {
             $limit = user_screens_limit($pdo, (int)$user['id']);
-            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ?");
+            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%')");
             $cStmt->execute([(int)$user['id']]);
             if ((int)$cStmt->fetchColumn() < $limit) {
                 $pdo->prepare("INSERT INTO user_sessions (user_id, token) VALUES (?, ?)")->execute([(int)$user['id'], $sessToken]);
