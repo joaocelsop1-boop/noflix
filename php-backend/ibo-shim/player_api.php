@@ -55,6 +55,24 @@ if ($action === '') {
     $expTimestamp = !empty($user['expires_at']) ? strtotime($user['expires_at']) : (time() + 86400 * 30);
     $createdTimestamp = !empty($user['created_at']) ? strtotime($user['created_at']) : time();
 
+    // Trava de telas (mesmo controle do site: user_sessions +
+    // plans.screens): se as telas já estão ocupadas por outro aparelho, o
+    // login NOVO é bloqueado — nunca expulsa quem já está assistindo.
+    // No modo remote não há banco: o gate libera (ver common.php).
+    $gate = ibo_device_session_gate(ibo_device_pdo(), $user);
+    if (!$gate['allowed']) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-cache');
+        echo json_encode([
+            'user_info' => [
+                'auth' => 0,
+                'status' => 'Disabled',
+                'message' => $gate['message']
+            ]
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     // Telas simultaneas: a coluna screens fica na tabela plans (users.plan_id),
     // nao na tabela users. Sem plano, vale 1.
     $screens = 1;
@@ -165,6 +183,9 @@ $maxBytes = in_array($action, ['get_vod_streams', 'get_series'], true) ? (128 * 
 $extraParams = [];
 if ($extra !== '') parse_str(ltrim($extra, '&'), $extraParams);
 $failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
+// Toque na sessão deste aparelho (renova o last_seen_at): a consulta é
+// atividade — sem criar sessão e sem bloquear (ver common.php).
+ibo_device_session_touch($failoverPdo, $user, true);
 $res = ibo_upstream_get_failover($failoverPdo, $settings, '/player_api.php', array_merge(['action' => $action], is_array($extraParams) ? $extraParams : []), $timeout, $maxBytes, 'json');
 if ($res['error']) {
     ibo_json_fail(502, 'panel-unavailable');

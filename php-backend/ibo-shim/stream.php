@@ -231,6 +231,10 @@ if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || 
 // $pdo do failover: no modo remote não há banco (o único candidato é o
 // $settings, sem promoção).
 $failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
+// Toque na sessão deste aparelho (renova o last_seen_at enquanto o vídeo
+// toca): sem criar sessão e sem bloquear — a reprodução em curso nunca é
+// cortada (ver common.php).
+ibo_device_session_touch($failoverPdo, $user, false);
 $GLOBALS['shimPanelHost'] = ibo_panel_base_url($settings);
 $GLOBALS['shimPanelRealHost'] = ibo_normalize_panel_url($settings['sigma_url'] ?? '');
 

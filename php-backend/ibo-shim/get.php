@@ -30,6 +30,14 @@ if (!$user) {
     ibo_text_fail(403, 'Plano inativo ou vencido.');
 }
 
+// Trava de telas (mesmo controle do site): se as telas já estão ocupadas
+// por outro aparelho, o login NOVO é bloqueado — nunca expulsa quem já
+// está assistindo. No modo remote não há banco: o gate libera.
+$gate = ibo_device_session_gate(ibo_device_pdo(), $user);
+if (!$gate['allowed']) {
+    ibo_text_fail(403, $gate['message']);
+}
+
 $cred = '&u=' . rawurlencode($username) . '&p=' . rawurlencode($password);
 
 // ---- caminho rápido: cache em arquivo ----

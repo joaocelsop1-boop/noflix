@@ -638,6 +638,213 @@ function ibo_auth_remote($email, $password) {
     return $data['user'];
 }
 
+// ---- trava de telas do aplicativo/TV: o shim ENTRA no controle de
+// sessão que o site já tem (tabela `user_sessions` + `plans.screens`) —
+// NÃO é um segundo sistema e NADA do site foi alterado. O site continua
+// como sempre foi: o login novo expulsa a sessão mais antiga
+// (mint_session_token). O shim faz o INVERSO, por ordem do dono: o login
+// novo do aplicativo/TV é BLOQUEADO quando as telas já estão ocupadas —
+// nunca expulsa a sessão que já está ativa (site ou outro aparelho).
+//
+// Como funciona:
+// - No login Xtream (player_api.php, action vazia) e no get.php, depois
+//   do ibo_auth, o gate abaixo registra/atualiza a sessão DESTE aparelho
+//   (device_label 'apk:<chave>') e conta as sessões ATIVAS do usuário
+//   (site + TV/APK juntas) contra plans.screens. Se o limite já está
+//   cheio com OUTRO aparelho, o login é bloqueado (auth=0 / 403) com a
+//   mensagem "já está em uso em outro aparelho".
+// - Nas demais chamadas (actions do player_api.php, get.php, stream.php)
+//   só há o TOQUE: atualiza o last_seen_at da sessão do aparelho, sem
+//   criar sessão e sem bloquear — a reprodução em curso nunca é cortada.
+// - INATIVIDADE (30 min): uma sessão só conta como ativa se teve uso nos
+//   últimos 30 minutos (last_seen_at). O aplicativo chama o shim no login,
+//   na playlist, nas consultas e — com o token IBO_M3U_KEY ligado — a cada
+//   trecho de vídeo no stream.php, então um aparelho assistindo renova
+//   sozinho; um aparelho fechado libera a tela em até 30 min, sem depender
+//   de logout do APK (que não avisa de forma confiável). 30 min cobre uma
+//   pausa longa sem travar quem só trocou de aparelho por pouco tempo; e
+//   sair (logout) do site libera na hora, porque o site apaga a sessão.
+// - CHAVE DO APARELHO: (1) parâmetro explícito do app, se ele mandar
+//   (mac / device_id / device_key / device / android_id / deviceid) —
+//   um MAC normalizado vale mais que tudo; (2) senão, impressão digital
+//   do User-Agent + IP. LIMITAÇÃO HONESTA: o shim fica atrás da ponte
+//   (cPanel) e do Traefik, então o IP que ele vê é o do proxy — o sinal
+//   que distingue aparelhos é o User-Agent (que no Android inclui o
+//   modelo). Dois aparelhos IDÊNTICOS (mesmo app, mesmo modelo, mesma
+//   rede) e sem parâmetro de dispositivo geram a mesma chave e contam
+//   como um só; site x TV e aparelhos diferentes são distinguidos.
+// - O toque tem 2 passos: tenta a chave exata e, se não achar (o player
+//   usa outro User-Agent que o login — ExoPlayer x OkHttp), atualiza a
+//   sessão de APK ativa mais recente do usuário (é a reprodução em curso).
+//   O toque é limitado a 1 escrita a cada 5 min por sessão.
+// - Admin (role=admin) passa direto, como no ibo_user_can_watch. Modo
+//   remote (sem banco) não tem como contar: libera e só loga. Qualquer
+//   erro de banco no gate/toque LIBERA (fail-open) e loga — uma falha do
+//   banco não pode trancar todos os clientes fora da TV.
+// - A limpeza só apaga linhas DO SHIM (device_label LIKE 'apk:%') e
+//   vencidas — NUNCA apaga sessão do site (o lembrar-de-mim de 30 dias
+//   depende da linha existir). users.session_token (legado) não é tocado.
+define('IBO_DEVICE_SESSION_TTL_MIN', 30);   // inatividade que libera a tela
+define('IBO_DEVICE_SESSION_TOUCH_MIN', 5);  // escrita mínima entre toques
+
+// Melhor esforço de IP do cliente: X-Forwarded-For (primeiro) ou
+// REMOTE_ADDR. Atrás da ponte/Traefik vira o IP do proxy — ver acima.
+function ibo_client_ip() {
+    $xff = (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+    if ($xff !== '') {
+        $parts = explode(',', $xff);
+        $first = trim($parts[0]);
+        if ($first !== '' && filter_var($first, FILTER_VALIDATE_IP)) return $first;
+    }
+    return (string)($_SERVER['REMOTE_ADDR'] ?? '');
+}
+
+// Chave que identifica UM aparelho neste pedido. Parâmetro explícito do
+// app primeiro; senão, impressão digital (User-Agent + IP).
+function ibo_device_key() {
+    foreach (['mac', 'device_id', 'device_key', 'device', 'android_id', 'deviceid'] as $p) {
+        $v = trim((string)(($_GET[$p] ?? '') !== '' ? $_GET[$p] : ($_POST[$p] ?? '')));
+        if ($v === '') continue;
+        $hex = preg_replace('/[^0-9A-Fa-f]/', '', $v);
+        if ($hex !== null && $hex !== '' && ctype_xdigit($hex) && strlen($hex) >= 12 && strlen($hex) <= 16) {
+            // MAC (12–16 hex, mesmo formato do "Ativar minha TV").
+            return 'mac:' . implode(':', str_split(strtoupper($hex), 2));
+        }
+        $safe = preg_replace('/[^A-Za-z0-9_\-]/', '', $v);
+        if ($safe !== '') return 'id:' . substr($safe, 0, 40);
+    }
+    $ua = (string)($_SERVER['HTTP_USER_AGENT'] ?? '');
+    $fp = substr(sha1(ibo_client_ip() . '|' . $ua), 0, 16);
+    return 'fp:' . $fp;
+}
+
+// Limite de telas do plano (mesma regra do site: config.php
+// user_screens_limit). Default 1.
+function ibo_screens_limit($pdo, $user) {
+    try {
+        $stmt = $pdo->prepare("SELECT p.screens FROM users u LEFT JOIN plans p ON p.id = u.plan_id WHERE u.id = ? LIMIT 1");
+        $stmt->execute([(int)$user['id']]);
+        $s = (int)($stmt->fetchColumn() ?: 0);
+        return $s > 0 ? $s : 1;
+    } catch (Exception $e) {
+        return 1;
+    }
+}
+
+// Garante a tabela user_sessions (mesma do site — já existe no banco
+// vivo; isto é só rede de segurança, igual ao ensure_sessions_schema).
+function ibo_device_sessions_ensure_schema($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $pdo->exec("CREATE TABLE IF NOT EXISTS user_sessions (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, token VARCHAR(255) NOT NULL UNIQUE, device_label VARCHAR(100) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(user_id)) ENGINE=InnoDB");
+}
+
+// PDO para o gate/toque: null no modo remote ou se o banco falhar. O
+// ibo_auth pode ter validado pelo cache APCu sem tocar no banco —
+// chamar ibo_pdo() direto aqui quebraria o login com o banco fora.
+// Com null, o gate libera (fail-open) e loga.
+function ibo_device_pdo() {
+    if ((getenv('IBO_SHIM_MODE') ?: 'db') === 'remote') return null;
+    try {
+        return ibo_pdo();
+    } catch (Exception $e) {
+        error_log('ibo-device-session: sem PDO (' . $e->getMessage() . ') — liberando.');
+        return null;
+    }
+}
+
+// Gate do login do aplicativo/TV. Retorna ['allowed'=>bool,
+// 'message'=>string, 'reason'=>string]. Bloqueia o NOVO login quando as
+// telas já estão ocupadas por outro aparelho; nunca expulsa ninguém.
+function ibo_device_session_gate($pdo, $user) {
+    $userId = (int)($user['id'] ?? 0);
+    if ($userId <= 0) return ['allowed' => false, 'message' => 'Usuário inválido.', 'reason' => 'no-user'];
+    if (($user['role'] ?? '') === 'admin') return ['allowed' => true, 'message' => '', 'reason' => 'admin'];
+    if ($pdo === null) return ['allowed' => true, 'message' => '', 'reason' => 'remote-no-db'];
+    try {
+        ibo_device_sessions_ensure_schema($pdo);
+    } catch (Exception $e) {
+        error_log('ibo-device-session: sem schema (' . $e->getMessage() . ') — liberando login.');
+        return ['allowed' => true, 'message' => '', 'reason' => 'schema-error'];
+    }
+    $label = 'apk:' . ibo_device_key();
+    $ttl = (int)IBO_DEVICE_SESSION_TTL_MIN;
+    try {
+        $pdo->beginTransaction();
+        // Trava as linhas do usuário (gap lock no índice user_id): logins
+        // simultâneos da mesma conta são serializados, mesmo sem linha.
+        $lock = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? FOR UPDATE");
+        $lock->execute([$userId]);
+        // Limpa só as linhas velhas DO SHIM (nunca as do site).
+        $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at < (NOW() - INTERVAL " . $ttl . " MINUTE)")->execute([$userId]);
+        // Este aparelho já tem sessão? Só renova e libera.
+        $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label = ? LIMIT 1");
+        $sel->execute([$userId, $label]);
+        $row = $sel->fetch();
+        if ($row) {
+            $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ?")->execute([(int)$row['id']]);
+            $pdo->commit();
+            return ['allowed' => true, 'message' => '', 'reason' => 'existing'];
+        }
+        // Conta as sessões ATIVAS (site + TV/APK) contra o limite do plano.
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE)");
+        $cnt->execute([$userId]);
+        $active = (int)$cnt->fetchColumn();
+        $limit = ibo_screens_limit($pdo, $user);
+        if ($active >= $limit) {
+            $pdo->rollBack();
+            error_log('ibo-device-session: login BLOQUEADO user_id=' . $userId . ' label=' . $label . ' ativas=' . $active . ' limite=' . $limit . '.');
+            return ['allowed' => false, 'message' => 'Este e-mail já está em uso em outro aparelho. Feche o outro aparelho e tente de novo.', 'reason' => 'limit'];
+        }
+        $token = bin2hex(random_bytes(32));
+        $pdo->prepare("INSERT INTO user_sessions (user_id, token, device_label) VALUES (?, ?, ?)")->execute([$userId, $token, $label]);
+        $pdo->commit();
+        return ['allowed' => true, 'message' => '', 'reason' => 'new'];
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('ibo-device-session: erro no gate (' . $e->getMessage() . ') — liberando login.');
+        return ['allowed' => true, 'message' => '', 'reason' => 'error-fail-open'];
+    }
+}
+
+// Toque: renova o last_seen_at da sessão deste aparelho, sem criar
+// sessão e sem bloquear. Usado nas consultas e na reprodução. $prune=true
+// (consultas, pouco frequentes) também limpa as linhas velhas do shim.
+function ibo_device_session_touch($pdo, $user, $prune = false) {
+    $userId = (int)($user['id'] ?? 0);
+    if ($userId <= 0 || $pdo === null) return;
+    if (($user['role'] ?? '') === 'admin') return;
+    try {
+        ibo_device_sessions_ensure_schema($pdo);
+    } catch (Exception $e) {
+        return;
+    }
+    $ttl = (int)IBO_DEVICE_SESSION_TTL_MIN;
+    $touchMin = (int)IBO_DEVICE_SESSION_TOUCH_MIN;
+    try {
+        if ($prune) {
+            $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at < (NOW() - INTERVAL " . $ttl . " MINUTE)")->execute([$userId]);
+        }
+        $label = 'apk:' . ibo_device_key();
+        // 1) Chave exata (mesmo cliente HTTP do login).
+        $upd = $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE user_id = ? AND device_label = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)");
+        $upd->execute([$userId, $label]);
+        if ($upd->rowCount() > 0) return;
+        // 2) O player usa outro User-Agent que o login (ExoPlayer x
+        //    OkHttp): a chave não bate. Renova a sessão de APK ativa mais
+        //    recente deste usuário — é a reprodução em curso.
+        $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE) ORDER BY last_seen_at DESC, id DESC LIMIT 1");
+        $sel->execute([$userId]);
+        $row = $sel->fetch();
+        if ($row) {
+            $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)")->execute([(int)$row['id']]);
+        }
+    } catch (Exception $e) {
+        // Nunca quebra a reprodução/consulta por causa do toque.
+    }
+}
+
 // ---- filtro adulto (mesma regra do site: categoria com nome adulto ou
 // item marcado is_adult some). O mapa de categorias vem do painel e fica
 // em cache 1h em /tmp. ----
