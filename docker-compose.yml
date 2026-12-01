@@ -35,6 +35,7 @@ services:
       - DB_USER=${DB_USER:-noflix}
       - DB_PASS=${DB_PASS:-}
       - IBO_ACTIVATE_SECRET=${IBO_ACTIVATE_SECRET:-}
+      - IBO_M3U_KEY=${IBO_M3U_KEY:-}
       - IBO_PANEL_BASE_URL=${IBO_PANEL_BASE_URL:-https://paineis.cineplus.shop}
     volumes:
       # Só o cache do catálogo persiste; o código é copiado no build.
