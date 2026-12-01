@@ -181,6 +181,15 @@ function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
 // candidato é o $settings (env) e não há promoção.
 function ibo_failover_candidates($pdo, $settings) {
     $proxy = trim((string)($settings['panel_proxy'] ?? ''));
+    // Sem proxy, as chamadas vão direto da Oracle — e o painel devolve
+    // 404 p/ IP fora da whitelist (só o cPanel é liberado). Avisa uma vez
+    // por requisição (static); o 404 direto NÃO é tratado como queda (ver
+    // ibo_upstream_get_failover) — o aviso é só p/ diagnosticar.
+    static $warnedDirect = false;
+    if ($proxy === '' && !$warnedDirect) {
+        $warnedDirect = true;
+        error_log('ibo_failover: panel_proxy vazio — chamadas ao painel vao direto da Oracle; o painel devolve 404 p/ IP fora da whitelist. Configure o proxy (cPanel) p/ o failover nao ver 404 indevido.');
+    }
     $single = [[
         'id' => null,
         'name' => 'Principal',
@@ -328,6 +337,12 @@ function ibo_failover_promote($pdo, $newServer, $failedServer) {
 // 'playlist': o painel devolveu o VÍDEO em vez da playlist (too_big) —
 // não é falha: devolve na hora para o chamador repassar como vídeo.
 // Nos demais, too_big conta como falha e tenta o próximo servidor.
+// HTTP 4xx (404 incluído) NÃO é queda de servidor: o servidor respondeu,
+// só o conteúdo não foi achado — devolve ao chamador sem tentar o próximo
+// e sem promover (tratar 404 como queda fazia o failover oscilar entre
+// os dois servidores, diagnóstico 01/12 02:56–03:00 UTC).
+// FALHA DE SERVIDOR (tenta o próximo): erro de curl/conexão, timeout,
+// HTTP 5xx, corpo vazio ou corpo inválido para o $expect.
 function ibo_upstream_get_failover($pdo, $settings, $path, $params, $timeout, $maxBytes, $expect = 'json') {
     $candidates = ibo_failover_candidates($pdo, $settings);
     $activeId = null;
@@ -359,7 +374,23 @@ function ibo_upstream_get_failover($pdo, $settings, $path, $params, $timeout, $m
             continue;
         }
         if ($res['error']) {
-            $why = !empty($res['curl_error']) ? $res['curl_error'] : ('HTTP ' . (int)($res['code'] ?? 0));
+            $httpCode = (int)($res['code'] ?? 0);
+            // HTTP 4xx (404 incluído) = o servidor RESPONDEU (está no ar),
+            // mas o conteúdo/endpoint não foi achado. NÃO é queda: não
+            // tenta o próximo servidor e não promove ninguém — devolve ao
+            // chamador como "não achado". Atenção: o painel também devolve
+            // 404 p/ IP fora da whitelist — sem panel_proxy, a chamada
+            // direta da Oracle dá 404 com o painel no ar; o caminho certo
+            // é o proxy (cPanel).
+            if ($httpCode >= 400 && $httpCode < 500) {
+                $direct = trim((string)($cand['panel_proxy'] ?? '')) === '';
+                error_log('ibo_failover: servidor "' . $cand['name'] . '" (' . $cand['url'] . ') respondeu HTTP ' . $httpCode . ' — servidor no ar, conteudo/endpoint nao achado; sem trocar de servidor.' . ($direct ? ' Chamada direta (sem panel_proxy); o painel devolve 404 p/ IP fora da whitelist — configure o proxy.' : ''));
+                $res['message'] = 'Conteúdo não encontrado no painel (HTTP ' . $httpCode . '). O servidor "' . $cand['name'] . '" respondeu — está no ar, não é queda; nenhum servidor foi trocado.';
+                $res['server'] = $cand;
+                $res['not_found'] = ($httpCode === 404);
+                return $res;
+            }
+            $why = !empty($res['curl_error']) ? $res['curl_error'] : ('HTTP ' . $httpCode);
             $lastError = 'Servidor "' . $cand['name'] . '" (' . $cand['url'] . ') falhou: ' . $why;
             error_log('ibo_failover: tentativa em "' . $cand['name'] . '" (' . $cand['url'] . ') falhou (' . $why . ').');
             continue;

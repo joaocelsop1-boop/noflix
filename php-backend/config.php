@@ -563,6 +563,15 @@ function panel_failover_candidates($pdo) {
         // sem settings: os candidatos ficam vazios e a chamada falha
     }
     $proxy = trim((string)($fallback['panel_proxy'] ?? ''));
+    // Sem proxy, as chamadas vão direto da Oracle — e o painel devolve
+    // 404 p/ IP fora da whitelist (só o cPanel é liberado). Avisa uma vez
+    // por requisição (static); o 404 direto NÃO é tratado como queda (ver
+    // panel_request_with_failover) — o aviso é só p/ diagnosticar.
+    static $warnedDirect = false;
+    if ($proxy === '' && !$warnedDirect) {
+        $warnedDirect = true;
+        error_log('panel_failover: panel_proxy vazio — chamadas ao painel vao direto da Oracle; o painel devolve 404 p/ IP fora da whitelist. Configure o proxy (cPanel) p/ o failover nao ver 404 indevido.');
+    }
     try {
         $has = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
         if ($has) {
@@ -713,8 +722,13 @@ function panel_failover_promote($pdo, $newServer, $failedServer) {
 // total por tentativa (o de conexão é 10 s, igual ao call_sigma).
 // $expect: 'json' (o corpo tem que ser JSON válido), 'm3u' (tem que começar
 // com #EXTM3U) ou 'any' (só precisa ser não-vazio, p/ playlists/streams).
-// FALHA (tenta o próximo): erro de curl, timeout, HTTP != 200, corpo vazio
-// ou corpo inválido para o $expect. SUCESSO: HTTP 200 + corpo válido.
+// FALHA DE SERVIDOR (tenta o próximo): erro de curl/conexão, timeout,
+// HTTP 5xx, corpo vazio ou corpo inválido para o $expect. HTTP 4xx (404
+// incluído) NÃO é queda: o servidor respondeu, só o conteúdo/endpoint não
+// foi achado — devolve ao chamador como "não achado" sem tentar o próximo
+// e sem promover ninguém. Tratar 404 como queda fazia o failover oscilar
+// (diagnóstico 01/12 02:56–03:00 UTC: os dois servidores davam 404 e o
+// ativo trocava sem parar). SUCESSO: HTTP 200 + corpo válido.
 // No primeiro sucesso, se quem respondeu NÃO é o ativo atual, promove ele.
 // Devolve ['error'=>false,'code'=>200,'body'=>...,'url'=>...,'server'=>cand]
 // ou ['error'=>true,'message'=>...,'server'=>null].
@@ -740,6 +754,17 @@ function panel_request_with_failover($pdo, $path, $params = [], $timeoutSegs = 3
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $finalUrl = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
         curl_close($ch);
+        // HTTP 4xx (404 incluído) = o servidor RESPONDEU (está no ar), mas
+        // o conteúdo/endpoint não foi achado. NÃO é queda de servidor: não
+        // tenta o próximo servidor e não promove ninguém — devolve ao
+        // chamador como "não achado". Atenção: o painel também devolve 404
+        // p/ IP fora da whitelist — sem panel_proxy, a chamada direta da
+        // Oracle dá 404 com o painel no ar; o caminho certo é o proxy.
+        if ($body !== false && $err === '' && $code >= 400 && $code < 500) {
+            $direct = trim((string)($cand['panel_proxy'] ?? '')) === '';
+            error_log('panel_failover: servidor "' . $cand['name'] . '" (' . $cand['url'] . ') respondeu HTTP ' . $code . ' — servidor no ar, conteudo/endpoint nao achado; sem trocar de servidor.' . ($direct ? ' Chamada direta (sem panel_proxy); o painel devolve 404 p/ IP fora da whitelist — configure o proxy.' : ''));
+            return ['error' => true, 'code' => $code, 'message' => 'Conteúdo não encontrado no painel (HTTP ' . $code . '). O servidor "' . $cand['name'] . '" respondeu — está no ar, não é queda; nenhum servidor foi trocado.', 'server' => $cand, 'not_found' => ($code === 404)];
+        }
         $ok = false;
         $why = '';
         if ($body === false || $err !== '') { $why = $err !== '' ? $err : 'falha de conexao'; }
