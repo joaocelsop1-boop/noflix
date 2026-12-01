@@ -12,11 +12,14 @@ RUN a2enmod rewrite && sed -i 's/AllowOverride None/AllowOverride All/' /etc/apa
 COPY . /var/www/html/
 
 # Permissões padrão + cache gravável (api.php usa __DIR__ . '/cache', TTL 3600s)
-RUN mkdir -p /var/www/html/cache \
+# + diretório privado do certificado Efí (fora da raiz pública; o volume
+# efi-certs do compose faz o .pem sobreviver ao redeploy).
+RUN mkdir -p /var/www/html/cache /var/www/private \
     && find /var/www/html -type d -exec chmod 755 {} \; \
     && find /var/www/html -type f -exec chmod 644 {} \; \
-    && chown -R www-data:www-data /var/www/html/cache \
-    && chmod 775 /var/www/html/cache
+    && chown -R www-data:www-data /var/www/html/cache /var/www/private \
+    && chmod 775 /var/www/html/cache \
+    && chmod 700 /var/www/private
 
 # Apache serve na porta 80; as URLs usam query string (?action=...),
 # sem necessidade de mod_rewrite.

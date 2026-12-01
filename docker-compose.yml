@@ -40,6 +40,9 @@ services:
     volumes:
       # Só o cache do catálogo persiste; o código é copiado no build.
       - php-cache:/var/www/html/cache
+      # Certificado Efí (.pem convertido do .p12): fora da raiz pública e
+      # persistente — sem este volume o upload sumiria a cada redeploy.
+      - efi-certs:/var/www/private
     depends_on:
       db:
         condition: service_healthy
@@ -65,5 +68,6 @@ services:
 volumes:
   db-data:
   php-cache:
+  efi-certs:
   img-cache:
   tmdb-cache:

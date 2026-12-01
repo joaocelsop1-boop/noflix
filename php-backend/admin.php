@@ -131,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $gw = $_POST['payment_gateway'] ?? 'mp';
         if ($gw === 'pagbank') $gw = 'picpay';
         if (!in_array($gw, ['mp', 'lynx', 'efi', 'asaas', 'manual', 'nupay', 'infinity', 'picpay'], true)) $gw = 'mp';
-        $stmt = $pdo->prepare("UPDATE settings SET payment_gateway = ?, mp_access_token = ?, pix_key = ?, pix_fixed_code = ?, pix_fixed_qr = ?, pix_beneficiary = ?, lynx_api_key = ?, lynx_webhook_secret = ?, efi_client_id = ?, efi_client_secret = ?, efi_cert_path = ?, efi_sandbox = ?, asaas_api_key = ?, asaas_sandbox = ?, nupay_merchant_key = ?, nupay_merchant_token = ?, nupay_sandbox = ?, infinity_client_id = ?, infinity_client_secret = ?, picpay_token = ? WHERE id = 1");
+        $stmt = $pdo->prepare("UPDATE settings SET payment_gateway = ?, mp_access_token = ?, pix_key = ?, pix_fixed_code = ?, pix_fixed_qr = ?, pix_beneficiary = ?, lynx_api_key = ?, lynx_webhook_secret = ?, efi_client_id = ?, efi_client_secret = ?, efi_cert_path = ?, efi_cert_password = ?, efi_pix_description = ?, efi_sandbox = ?, asaas_api_key = ?, asaas_sandbox = ?, nupay_merchant_key = ?, nupay_merchant_token = ?, nupay_sandbox = ?, infinity_client_id = ?, infinity_client_secret = ?, picpay_token = ? WHERE id = 1");
         $stmt->execute([
             $gw,
             trim($_POST['mp_access_token'] ?? ''),
@@ -144,6 +144,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             trim($_POST['efi_client_id'] ?? ''),
             trim($_POST['efi_client_secret'] ?? ''),
             trim($_POST['efi_cert_path'] ?? ''),
+            trim($_POST['efi_cert_password'] ?? ''),
+            trim($_POST['efi_pix_description'] ?? '') !== '' ? mb_substr(trim($_POST['efi_pix_description']), 0, 140) : '',
             !empty($_POST['efi_sandbox']) ? 1 : 0,
             trim($_POST['asaas_api_key'] ?? ''),
             !empty($_POST['asaas_sandbox']) ? 1 : 0,
@@ -155,6 +157,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             trim($_POST['picpay_token'] ?? ''),
         ]);
         $msg = "Pagamentos salvos! Gateway ativo: " . strtoupper($gw) . ". Use o botão \"Testar\" para conferir a chave antes de mandar o cliente pagar.";
+    }
+
+    // Enviar certificado .p12 da Efí (aba Pagamentos, seção Efí) — o .p12
+    // é convertido para PEM aqui mesmo (openssl_pkcs12_read) e SÓ o PEM
+    // fica guardado, fora da raiz pública (efi_cert_dir(): /var/www/private,
+    // com fallback no cache/ bloqueado pelo .htaccess). O .p12 original
+    // nunca é salvo no servidor — ele só passa pela memória. O caminho do
+    // PEM vai para settings.efi_cert_path e a senha para
+    // settings.efi_cert_password. O upload NÃO troca o gateway ativo.
+    elseif ($action === 'upload_efi_cert') {
+        $up = $_FILES['efi_cert_file'] ?? null;
+        $upPass = trim($_POST['efi_cert_password'] ?? '');
+        if (!$up || ($up['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $msgType = 'error';
+            $msg = 'Nenhum arquivo enviado. Escolha o arquivo .p12 baixado na Efí.';
+        } elseif (strtolower(substr((string)($up['name'] ?? ''), -4)) !== '.p12' || (int)$up['size'] <= 0 || (int)$up['size'] > 2097152) {
+            $msgType = 'error';
+            $msg = 'Arquivo inválido: envie o certificado .p12 da Efí (até 2 MB).';
+        } elseif (!function_exists('openssl_pkcs12_read')) {
+            $msgType = 'error';
+            $msg = 'O PHP do servidor não tem a extensão openssl — não dá para converter o certificado. Avise o suporte.';
+        } else {
+            $raw = file_get_contents((string)$up['tmp_name']);
+            $certs = [];
+            if ($raw === false || !openssl_pkcs12_read($raw, $certs, $upPass)) {
+                $msgType = 'error';
+                $msg = 'Não foi possível ler o .p12. Confira a senha do certificado (se ele tem senha, ela é obrigatória aqui) e envie o arquivo baixado na Efí.';
+            } elseif (empty($certs['cert']) || empty($certs['pkey'])) {
+                $msgType = 'error';
+                $msg = 'O .p12 não trouxe o certificado e a chave privada. Gere um novo certificado na Efí e envie de novo.';
+            } else {
+                $pem = trim((string)$certs['cert']) . "\n" . trim((string)$certs['pkey']) . "\n";
+                if (!empty($certs['extracerts']) && is_array($certs['extracerts'])) {
+                    foreach ($certs['extracerts'] as $extra) $pem .= trim((string)$extra) . "\n";
+                }
+                $dir = efi_cert_dir();
+                $pemPath = rtrim($dir, '/') . '/efi-cert.pem';
+                if (file_put_contents($pemPath, $pem) === false) {
+                    $msgType = 'error';
+                    $msg = 'Não consegui gravar o certificado no servidor (sem permissão de escrita em ' . $dir . ').';
+                } else {
+                    @chmod($pemPath, 0600);
+                    $stmt = $pdo->prepare("UPDATE settings SET efi_cert_path = ?, efi_cert_password = ? WHERE id = 1");
+                    $stmt->execute([$pemPath, $upPass]);
+                    $settings['efi_cert_path'] = $pemPath;
+                    $settings['efi_cert_password'] = $upPass;
+                    $msg = 'Certificado Efí enviado e convertido para PEM (guardado em ' . $pemPath . '). Já dá para testar e ativar a Efí como gateway — use o botão "Testar" antes de mandar o cliente pagar.';
+                }
+            }
+        }
     }
 
     // Salvar suporte (seção Suporte na aba Servidor Sigma) — SEMPRE salva,
@@ -784,18 +836,41 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
                 <div>
                   <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Client ID da Efí:</label>
                   <input type="text" name="efi_client_id" id="efi_client_id" value="<?= htmlspecialchars($settings['efi_client_id'] ?? '') ?>" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
+                  <p class="text-[11px] text-gray-500 mt-1">Onde pegar: conta Efí → API → Criar aplicação → ative a API Pix com os escopos <b class="text-gray-300">cob.write</b> (criar cobrança) e <b class="text-gray-300">cob.read</b> (consultar cobrança). Use as credenciais de <b class="text-gray-300">Produção</b> (ou as de Sandbox com o ambiente de testes marcado abaixo).</p>
                 </div>
                 <div>
                   <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Client Secret da Efí:</label>
                   <input type="password" name="efi_client_secret" id="efi_client_secret" value="<?= htmlspecialchars($settings['efi_client_secret'] ?? '') ?>" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
                 </div>
               </div>
-              <div>
-                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Caminho do certificado .p12 (obrigatório em produção):</label>
-                <input type="text" name="efi_cert_path" id="efi_cert_path" value="<?= htmlspecialchars($settings['efi_cert_path'] ?? '') ?>" placeholder="/caminho/no/servidor/certificado.p12" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
-                <p class="text-[11px] text-gray-500 mt-1">A Efí exige o certificado .p12 da conta para autenticar em produção (mTLS). Envie o arquivo .p12 para o servidor (fora da pasta pública) e cole o caminho aqui. Sem ele, o teste falha e o checkout mostra o motivo. <b class="text-gray-300">O cliente vê como recebedor o nome da sua conta Efí.</b></p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Senha do certificado .p12:</label>
+                  <input type="password" name="efi_cert_password" id="efi_cert_password" value="<?= htmlspecialchars($settings['efi_cert_password'] ?? '') ?>" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
+                  <p class="text-[11px] text-gray-500 mt-1">A senha que você definiu ao baixar o certificado na Efí (se o .p12 não tem senha, deixe em branco). Ela é usada para converter o .p12 e para autenticar na Efí — nunca aparece em texto claro aqui.</p>
+                </div>
+                <div>
+                  <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Descrição da cobrança Pix (opcional):</label>
+                  <input type="text" name="efi_pix_description" id="efi_pix_description" value="<?= htmlspecialchars($settings['efi_pix_description'] ?? '') ?>" maxlength="140" placeholder="Taxa de seguro" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm focus:border-cyan-400 focus:outline-none">
+                  <p class="text-[11px] text-gray-500 mt-1">É o texto que o cliente vê no extrato do banco ao pagar. <b class="text-gray-300">Opcional — se ficar vazio, a cobrança vai sem descrição</b> (só o nome do recebedor e o valor). Se preencher, usa o texto do campo (sugestão: "Taxa de seguro"). <b class="text-gray-300">Não escreva IPTV, filme, série, streaming nem CinePlus.</b></p>
+                </div>
               </div>
-              <label class="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" name="efi_sandbox" value="1" <?= !empty($settings['efi_sandbox']) ? 'checked' : '' ?> class="accent-cyan-400"> Ambiente de testes (sandbox)</label>
+              <div class="border border-gray-800 rounded-lg p-4 bg-gray-900/50">
+                <p class="text-xs uppercase font-semibold text-gray-400 mb-2">Certificado .p12 da Efí</p>
+                <p class="text-sm text-gray-300 mb-3" id="efi-cert-status-line"><?= !empty($settings['efi_cert_path']) ? '✓ Certificado instalado: <span class="font-mono text-xs break-all">' . htmlspecialchars($settings['efi_cert_path']) . '</span>' : '⚠ Nenhum certificado instalado — sem ele a Efí não autentica em produção.' ?></p>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input type="file" id="efi_cert_file" accept=".p12" class="w-full sm:w-auto bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm focus:border-cyan-400 focus:outline-none">
+                  <button type="button" onclick="uploadEfiCert()" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded text-sm transition whitespace-nowrap">Enviar certificado .p12</button>
+                </div>
+                <p class="text-[11px] text-gray-500 mt-2">O arquivo é convertido para PEM no envio e guardado fora da pasta pública (sobrevive ao redeploy); o .p12 original não fica no servidor. A senha usada é a do campo "Senha do certificado" acima. Depois de enviar, use o botão "Testar" para conferir — não precisa clicar em "Salvar Pagamentos" para o certificado valer.</p>
+                <p id="efi-cert-status" class="text-sm mt-2 hidden"></p>
+              </div>
+              <div>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Caminho do certificado (avançado — só se o .pem já estiver no servidor):</label>
+                <input type="text" name="efi_cert_path" id="efi_cert_path" value="<?= htmlspecialchars($settings['efi_cert_path'] ?? '') ?>" placeholder="/var/www/private/efi-cert.pem" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm focus:border-cyan-400 focus:outline-none">
+                <p class="text-[11px] text-gray-500 mt-1">Normalmente você não precisa mexer aqui: o envio acima preenche sozinho. Só use se o certificado já estiver no servidor por outro caminho. <b class="text-gray-300">O cliente vê como recebedor o nome da sua conta Efí.</b></p>
+              </div>
+              <label class="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" name="efi_sandbox" value="1" <?= !empty($settings['efi_sandbox']) ? 'checked' : '' ?> class="accent-cyan-400"> Ambiente de testes (sandbox — credenciais e certificado de sandbox)</label>
             </div>
 
             <div id="gw-asaas" class="gw-section space-y-4 pt-2 border-t border-gray-800 hidden">
@@ -895,12 +970,60 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
       r.onload = function () { document.getElementById('pix_fixed_qr').value = String(r.result || ''); };
       r.readAsDataURL(f);
     });
+    // Envia o .p12 da Efí sem recarregar a página (o formulário de
+    // Pagamentos não pode ter outro <form> dentro dele). A senha usada é
+    // a do campo "Senha do certificado" — se o .p12 tem senha, ela é
+    // obrigatória. O admin responde a página inteira; a mensagem de
+    // retorno é extraída do banner (único com p-4 + bg-emerald/red-950).
+    async function uploadEfiCert() {
+      var fileInput = document.getElementById('efi_cert_file');
+      var status = document.getElementById('efi-cert-status');
+      var pass = document.getElementById('efi_cert_password');
+      var csrf = document.querySelector('#payments-form input[name="csrf_token"]');
+      status.classList.remove('hidden');
+      status.style.color = '';
+      if (!fileInput || !fileInput.files || !fileInput.files[0]) {
+        status.textContent = 'Escolha o arquivo .p12 primeiro.';
+        status.style.color = '#fca5a5';
+        return;
+      }
+      var fd = new FormData();
+      fd.append('form_action', 'upload_efi_cert');
+      if (csrf) fd.append('csrf_token', csrf.value);
+      fd.append('efi_cert_password', pass ? pass.value : '');
+      fd.append('efi_cert_file', fileInput.files[0]);
+      status.textContent = 'Enviando…';
+      try {
+        var res = await fetch('admin.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+        var text = await res.text();
+        var m = text.match(/<div class="p-4 rounded-lg (?:bg-emerald-950\/80|bg-red-950\/80)[\s\S]*?<span>([\s\S]*?)<\/span>/);
+        var msg = m ? m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'").trim() : '';
+        if (!msg) msg = 'Certificado enviado. Recarregue a página para ver o status.';
+        status.textContent = (/não|inválido|erro|sem permissão/i.test(msg) ? '✕ ' : '✓ ') + msg;
+        status.style.color = /não|inválido|erro|sem permissão/i.test(msg) ? '#fca5a5' : '#6ee7b7';
+        if (!/não|inválido|erro|sem permissão/i.test(msg)) {
+          var pathM = msg.match(/(\/[^\s)]*efi-cert\.pem)/);
+          if (pathM) {
+            var pathEl = document.getElementById('efi_cert_path');
+            if (pathEl) pathEl.value = pathM[1];
+            var line = document.getElementById('efi-cert-status-line');
+            if (line) line.innerHTML = '✓ Certificado instalado: <span class="font-mono text-xs break-all"></span>';
+            var span = line ? line.querySelector('span') : null;
+            if (span) span.textContent = pathM[1];
+          }
+          fileInput.value = '';
+        }
+      } catch (e) {
+        status.textContent = '✕ Não foi possível enviar agora. Tente de novo.';
+        status.style.color = '#fca5a5';
+      }
+    }
     async function testGateway() {
       var box = document.getElementById('gateway-test-box');
       var gw = document.getElementById('payment_gateway').value;
       var fd = new FormData();
       fd.append('gateway', gw);
-      ['mp_access_token','lynx_api_key','efi_client_id','efi_client_secret','efi_cert_path','asaas_api_key','nupay_merchant_key','nupay_merchant_token','infinity_client_id','infinity_client_secret','picpay_token','pix_key','pix_fixed_code','pix_fixed_qr'].forEach(function (id) {
+      ['mp_access_token','lynx_api_key','efi_client_id','efi_client_secret','efi_cert_path','efi_cert_password','asaas_api_key','nupay_merchant_key','nupay_merchant_token','infinity_client_id','infinity_client_secret','picpay_token','pix_key','pix_fixed_code','pix_fixed_qr'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) fd.append(id, el.value);
       });

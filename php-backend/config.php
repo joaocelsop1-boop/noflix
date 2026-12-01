@@ -82,6 +82,16 @@ function get_settings($pdo) {
         'efi_client_id' => '',
         'efi_client_secret' => '',
         'efi_cert_path' => '',
+        // Senha do certificado .p12 (o dono cola no admin; nunca aparece
+        // em texto claro no painel — campo type=password, como os outros
+        // segredos). Sem ela o mTLS falha quando o .p12 tem senha.
+        'efi_cert_password' => '',
+        // Descrição da cobrança Pix que o pagador vê no extrato.
+        // OPCIONAL: vazio por padrão — vazio = a cobrança vai sem
+        // descrição (só recebedor + valor). Preenchido = envia o texto.
+        // NUNCA pode dizer que é IPTV, filme, série, streaming nem
+        // CinePlus (camuflagem, pedido do dono). Sugestão: "Taxa de seguro".
+        'efi_pix_description' => '',
         'efi_sandbox' => 0,
         'asaas_api_key' => '',
         'asaas_sandbox' => 0,
@@ -149,6 +159,8 @@ function ensure_payment_columns($pdo) {
         'efi_client_id' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'efi_client_secret' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'efi_cert_path' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'efi_cert_password' => "VARCHAR(255) NOT NULL DEFAULT ''",
+        'efi_pix_description' => "VARCHAR(140) NOT NULL DEFAULT ''",
         'efi_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
         'asaas_api_key' => "VARCHAR(255) NOT NULL DEFAULT ''",
         'asaas_sandbox' => "TINYINT(1) NOT NULL DEFAULT 0",
@@ -189,6 +201,23 @@ function ensure_payment_columns($pdo) {
     } catch (Throwable $e) {
         error_log('ensure_payment_columns: ' . $e->getMessage());
     }
+}
+
+// Efí: onde o certificado .pem (convertido do .p12 no upload) fica
+// guardado. FORA da raiz pública (/var/www/html): o Apache nunca serve
+// daqui. O volume efi-certs do docker-compose faz o arquivo sobreviver
+// ao redeploy; sem o volume (deploy antigo), cai no cache/ — que persiste
+// no volume php-cache e é bloqueado pelo .htaccess (403 direto).
+// EFI_CERT_DIR (env) permite apontar outro lugar. Nunca devolve um
+// caminho dentro de pasta servida sem proteção.
+function efi_cert_dir() {
+    $dir = trim((string)(getenv('EFI_CERT_DIR') ?: ''));
+    if ($dir === '') $dir = '/var/www/private';
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    if (is_dir($dir) && is_writable($dir)) return rtrim($dir, '/');
+    $fb = __DIR__ . '/cache';
+    if (!is_dir($fb)) @mkdir($fb, 0755, true);
+    return $fb;
 }
 
 // Garante a coluna legada users.session_token em bancos antigos (ela

@@ -591,7 +591,7 @@ function mp_create_pix($token, $amount, $email, $description, $externalRef) {
 }
 
 // ---------- HTTP genérico p/ gateways (LynxPix / Efí / Asaas) ----------
-function gw_http($url, $method, $headers, $body = null, $certPath = '') {
+function gw_http($url, $method, $headers, $body = null, $certPath = '', $certPass = '') {
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -601,10 +601,14 @@ function gw_http($url, $method, $headers, $body = null, $certPath = '') {
     curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
     if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE));
     if ($certPath !== '') {
-        // Efí (produção) exige mTLS com o certificado .p12 da conta.
+        // Efí (produção) exige mTLS com o certificado da conta. O .p12
+        // enviado no admin é convertido para PEM no upload (o cURL não
+        // lê .p12 de forma confiável); caminho manual .p12 continua
+        // aceito e usa o tipo P12. A senha vem do admin (aba Pagamentos)
+        // — antes era fixa '' e o mTLS falhava quando o .p12 tinha senha.
         curl_setopt($ch, CURLOPT_SSLCERT, $certPath);
-        curl_setopt($ch, CURLOPT_SSLCERTTYPE, 'P12');
-        curl_setopt($ch, CURLOPT_SSLCERTPASSWD, '');
+        curl_setopt($ch, CURLOPT_SSLCERTTYPE, strtolower(substr($certPath, -4)) === '.p12' ? 'P12' : 'PEM');
+        curl_setopt($ch, CURLOPT_SSLCERTPASSWD, $certPass);
     }
     $resp = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -641,37 +645,59 @@ function lynx_create_pix($apiKey, $amount, $description, $metadata) {
 }
 
 // ---------- Efí (ex-Gerencianet): cobrança Pix ----------
+// Base da API Pix da Efí (doc dev.efipay.com.br): produção
+// pix.api.efipay.com.br, sandbox pix-h.api.efipay.com.br. O host antigo
+// api.efipay.com.br NÃO serve a API Pix — as chamadas falhavam.
 // OAuth client_id:client_secret → access_token; POST /v2/cob {calendario,
 // valor, chave (a chave Pix da conta Efí), solicitacaoPagador}; depois
-// GET /v2/loc/{id}/qrcode → {qrcode, imagemQrcode}. Em PRODUÇÃO a Efí
-// exige o certificado .p12 (mTLS) no caminho configurado no admin; sem
-// ele, a autenticação falha — a mensagem de erro avisa isso.
+// GET /v2/loc/{id}/qrcode → {qrcode, imagemQrcode}. O certificado (PEM
+// convertido do .p12 no upload) é obrigatório em TODAS as chamadas,
+// inclusive no /oauth/token.
+function efi_base($settings) {
+    return !empty($settings['efi_sandbox']) ? 'https://pix-h.api.efipay.com.br' : 'https://pix.api.efipay.com.br';
+}
+
+// [caminho do certificado, senha] para o mTLS (gw_http).
+function efi_cert_args($settings) {
+    return [trim($settings['efi_cert_path'] ?? ''), trim($settings['efi_cert_password'] ?? '')];
+}
+
 function efi_create_pix($settings, $amount, $description) {
     $cid = trim($settings['efi_client_id'] ?? '');
     $csec = trim($settings['efi_client_secret'] ?? '');
     if ($cid === '' || $csec === '') return ['error' => true, 'message' => 'Efí: client_id ou client_secret não configurados no admin (aba Pagamentos).'];
     $pixKey = trim($settings['pix_key'] ?? '');
     if ($pixKey === '') return ['error' => true, 'message' => 'Efí: preencha "Sua chave Pix" no admin — é a chave recebedora da conta Efí.'];
-    $cert = trim($settings['efi_cert_path'] ?? '');
-    $base = 'https://api.efipay.com.br';
+    [$cert, $certPass] = efi_cert_args($settings);
+    $base = efi_base($settings);
     $tok = gw_http($base . '/oauth/token', 'POST', [
         'Authorization: Basic ' . base64_encode($cid . ':' . $csec),
         'Content-Type: application/json',
-    ], ['grant_type' => 'client_credentials'], $cert);
+    ], ['grant_type' => 'client_credentials'], $cert, $certPass);
     if ($tok['error'] || $tok['code'] >= 400 || empty($tok['data']['access_token'])) {
-        $hint = $cert === '' ? ' Em produção a Efí exige o certificado .p12 — preencha o caminho dele no admin.' : ' Confira o certificado .p12 e as credenciais.';
+        $hint = $cert === '' ? ' Em produção a Efí exige o certificado — envie o .p12 no admin (aba Pagamentos, seção Efí).' : ' Confira o certificado e as credenciais (a senha do .p12 está certa?).';
         return ['error' => true, 'message' => 'Efí: falha ao autenticar (HTTP ' . $tok['code'] . ').' . $hint];
     }
     $at = $tok['data']['access_token'];
-    $cob = gw_http($base . '/v2/cob', 'POST', [
-        'Authorization: Bearer ' . $at,
-        'Content-Type: application/json',
-    ], [
+    // Descrição OPCIONAL (pedido do dono): o campo "Descrição da
+    // cobrança Pix" no admin pode ficar vazio — nesse caso o
+    // solicitacaoPagador NÃO é enviado (a cobrança vai sem descrição: o
+    // pagador vê só o nome do recebedor e o valor). Se preenchido, envia
+    // o valor do campo (sugestão: "Taxa de seguro"). O texto NUNCA pode
+    // dizer que é IPTV, filme, série, streaming nem CinePlus. O
+    // $description que o checkout passa ("CinePlus - Plano ...") é
+    // descartado aqui de propósito — ele nunca chega na Efí.
+    $descNeutral = trim($settings['efi_pix_description'] ?? '');
+    $cobBody = [
         'calendario' => ['expiracao' => 3600],
         'valor' => ['original' => number_format((float)$amount, 2, '.', '')],
         'chave' => $pixKey,
-        'solicitacaoPagador' => mb_substr($description, 0, 140),
-    ], $cert);
+    ];
+    if ($descNeutral !== '') $cobBody['solicitacaoPagador'] = mb_substr($descNeutral, 0, 140);
+    $cob = gw_http($base . '/v2/cob', 'POST', [
+        'Authorization: Bearer ' . $at,
+        'Content-Type: application/json',
+    ], $cobBody, $cert, $certPass);
     if ($cob['error'] || $cob['code'] >= 400 || empty($cob['data']['loc']['id'])) {
         $d = $cob['data'];
         $m = (string)(($d['mensagem'] ?? $d['message'] ?? ''));
@@ -681,13 +707,15 @@ function efi_create_pix($settings, $amount, $description) {
     $qr = gw_http($base . '/v2/loc/' . $locId . '/qrcode', 'GET', [
         'Authorization: Bearer ' . $at,
         'Content-Type: application/json',
-    ], null, $cert);
+    ], null, $cert, $certPass);
     if ($qr['error'] || $qr['code'] >= 400 || empty($qr['data']['qrcode'])) {
         return ['error' => true, 'message' => 'Efí: cobrança criada, mas o QR Code não voltou. Tente de novo.'];
     }
+    $img = (string)($qr['data']['imagemQrcode'] ?? '');
+    if ($img !== '' && strpos($img, 'data:') !== 0) $img = 'data:image/png;base64,' . $img;
     return ['error' => false, 'data' => [
         'qr_code' => (string)$qr['data']['qrcode'],
-        'qr_code_base64' => (string)($qr['data']['imagemQrcode'] ?? ''),
+        'qr_code_base64' => $img,
         'charge_id' => (string)($cob['data']['txid'] ?? ''),
     ]];
 }
@@ -955,17 +983,17 @@ function gateway_paid_status($gw, $settings, $ref) {
         $cid = trim($settings['efi_client_id'] ?? '');
         $csec = trim($settings['efi_client_secret'] ?? '');
         if ($cid === '' || $csec === '') return false;
-        $cert = trim($settings['efi_cert_path'] ?? '');
-        $base = 'https://api.efipay.com.br';
+        [$cert, $certPass] = efi_cert_args($settings);
+        $base = efi_base($settings);
         $tok = gw_http($base . '/oauth/token', 'POST', [
             'Authorization: Basic ' . base64_encode($cid . ':' . $csec),
             'Content-Type: application/json',
-        ], ['grant_type' => 'client_credentials'], $cert);
+        ], ['grant_type' => 'client_credentials'], $cert, $certPass);
         if ($tok['error'] || $tok['code'] >= 400 || empty($tok['data']['access_token'])) return false;
         $r = gw_http($base . '/v2/cob/' . rawurlencode($ref), 'GET', [
             'Authorization: Bearer ' . $tok['data']['access_token'],
             'Content-Type: application/json',
-        ], null, $cert);
+        ], null, $cert, $certPass);
         if ($r['error'] || $r['code'] >= 400) return false;
         return ($r['data']['status'] ?? '') === 'CONCLUIDA';
     }
@@ -1623,12 +1651,14 @@ switch ($action) {
             $csec = $tok('efi_client_secret');
             if ($cid === '' || $csec === '') { echo json_encode(['ok' => false, 'error' => 'Preencha o client_id e o client_secret da Efí.']); break; }
             $cert = trim((string)api_post_field('efi_cert_path', (string)($settings['efi_cert_path'] ?? '')));
-            $r = gw_http('https://api.efipay.com.br/oauth/token', 'POST', [
+            $certPass = trim((string)api_post_field('efi_cert_password', (string)($settings['efi_cert_password'] ?? '')));
+            $base = !empty($settings['efi_sandbox']) ? 'https://pix-h.api.efipay.com.br' : 'https://pix.api.efipay.com.br';
+            $r = gw_http($base . '/oauth/token', 'POST', [
                 'Authorization: Basic ' . base64_encode($cid . ':' . $csec),
                 'Content-Type: application/json',
-            ], ['grant_type' => 'client_credentials'], $cert);
+            ], ['grant_type' => 'client_credentials'], $cert, $certPass);
             if ($r['error'] || $r['code'] >= 400 || empty($r['data']['access_token'])) {
-                $hint = $cert === '' ? ' Em produção a Efí exige o certificado .p12 — preencha o caminho dele.' : ' Confira o certificado .p12 e as credenciais.';
+                $hint = $cert === '' ? ' Em produção a Efí exige o certificado — envie o .p12 no admin (aba Pagamentos, seção Efí).' : ' Confira o certificado e as credenciais (a senha do .p12 está certa?).';
                 echo json_encode(['ok' => false, 'error' => 'Efí não autenticou (HTTP ' . $r['code'] . ').' . $hint]);
                 break;
             }

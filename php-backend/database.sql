@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `efi_client_id` VARCHAR(255) NOT NULL DEFAULT '',
   `efi_client_secret` VARCHAR(255) NOT NULL DEFAULT '',
   `efi_cert_path` VARCHAR(255) NOT NULL DEFAULT '',
+  `efi_cert_password` VARCHAR(255) NOT NULL DEFAULT '',
+  `efi_pix_description` VARCHAR(140) NOT NULL DEFAULT '',
   `efi_sandbox` TINYINT(1) NOT NULL DEFAULT 0,
   `asaas_api_key` VARCHAR(255) NOT NULL DEFAULT '',
   `asaas_sandbox` TINYINT(1) NOT NULL DEFAULT 0,
