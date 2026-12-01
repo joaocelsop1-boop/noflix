@@ -476,6 +476,7 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
     <nav class="flex space-x-2 border-b border-gray-800 pb-2 overflow-x-auto text-sm">
       <button onclick="showTab('tab-dashboard')" id="btn-tab-dashboard" class="tab-btn px-4 py-2 rounded-t font-medium text-[#22e6ff] bg-[#161922] border-b-2 border-[#22e6ff]">Dashboard</button>
       <button onclick="showTab('tab-server')" id="btn-tab-server" class="tab-btn px-4 py-2 rounded-t font-medium text-gray-400 hover:text-white">Servidor Sigma</button>
+      <button onclick="showTab('tab-servers')" id="btn-tab-servers" class="tab-btn px-4 py-2 rounded-t font-medium text-gray-400 hover:text-white">Servidores</button>
       <button onclick="showTab('tab-payments')" id="btn-tab-payments" class="tab-btn px-4 py-2 rounded-t font-medium text-gray-400 hover:text-white">Pagamentos (Pix)</button>
       <button onclick="showTab('tab-clients')" id="btn-tab-clients" class="tab-btn px-4 py-2 rounded-t font-medium text-gray-400 hover:text-white">Clientes (<?= $totalClients ?>)</button>
       <button onclick="showTab('tab-plans')" id="btn-tab-plans" class="tab-btn px-4 py-2 rounded-t font-medium text-gray-400 hover:text-white">Planos & Preços</button>
@@ -656,6 +657,85 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
         </form>
 
         <div id="test-result-box" class="mt-6 p-4 rounded-lg bg-gray-900 border border-gray-800 hidden text-sm"></div>
+      </div>
+    </div>
+
+    <!-- ABA: SERVIDORES DO PAINEL — os painéis Xtream/Sigma que alimentam o
+         site e o aplicativo. Só existe aqui no admin (não aparece para
+         clientes). Usa as actions admin_servers_* de api.php (que exigem
+         admin e nunca devolvem a senha — só `has_password`). O servidor
+         ATIVO é o que o site e o app usam; trocar o ativo limpa o cache
+         do catálogo e da lista M3U. A aba Servidor Sigma edita o servidor
+         ATIVO — mudar a URL lá muda o servidor ativo aqui. -->
+    <div id="tab-servers" class="tab-content hidden">
+      <div class="bg-[#12141c] p-6 rounded-xl border border-gray-800 max-w-3xl">
+        <h3 class="text-lg font-semibold text-white mb-2">Servidores do painel</h3>
+        <p class="text-sm text-gray-400 mb-6">Os painéis Xtream/Sigma que alimentam o site e o aplicativo. O servidor ativo é o usado agora — se ele cair, ative o reserva aqui. A senha nunca é mostrada: só aparece se o servidor tem senha ou não.</p>
+
+        <div id="servers-msg" class="hidden mb-4 p-3 rounded-lg text-sm"></div>
+
+        <div id="servers-list" class="space-y-3">
+          <p class="text-[13px] text-white/55">Carregando servidores…</p>
+        </div>
+
+        <!-- Editar servidor (senha em branco = manter a atual) -->
+        <div id="servers-edit" class="hidden mt-6 border-t border-gray-800 pt-6">
+          <p class="text-[13px] font-semibold text-white mb-3">Editar servidor</p>
+          <form onsubmit="saveEditServer(event)" class="space-y-4">
+            <input type="hidden" id="srv-edit-id" value="">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Nome:</label>
+                <input type="text" id="srv-edit-name" required class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+              </div>
+              <div>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Usuário do painel:</label>
+                <input type="text" id="srv-edit-user" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">URL do servidor:</label>
+              <input type="text" id="srv-edit-url" required placeholder="http://seuservidor.com:80" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm">
+            </div>
+            <div>
+              <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Senha do painel (deixe em branco para manter a atual):</label>
+              <input type="password" id="srv-edit-pass" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+            </div>
+            <div class="flex gap-3">
+              <button type="submit" class="px-5 py-2.5 bg-red-brand text-white font-semibold rounded text-sm transition">Salvar alterações</button>
+              <button type="button" onclick="document.getElementById('servers-edit').classList.add('hidden')" class="px-4 py-2.5 bg-gray-800 hover:bg-gray-700 text-white rounded text-sm transition">Cancelar</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Adicionar servidor -->
+        <div class="mt-6 border-t border-gray-800 pt-6">
+          <p class="text-[13px] font-semibold text-white mb-3">Adicionar servidor</p>
+          <form onsubmit="addServer(event)" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Nome:</label>
+                <input type="text" id="srv-add-name" required placeholder="Reserva" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+              </div>
+              <div>
+                <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Usuário do painel:</label>
+                <input type="text" id="srv-add-user" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">URL do servidor:</label>
+              <input type="text" id="srv-add-url" required placeholder="http://seuservidor.com:80" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white font-mono text-sm">
+            </div>
+            <div>
+              <label class="block text-xs uppercase font-semibold text-gray-400 mb-1">Senha do painel:</label>
+              <input type="password" id="srv-add-pass" autocomplete="off" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm">
+              <p class="text-[11px] text-gray-500 mt-1">Pode deixar em branco e preencher depois em Editar — o servidor fica marcado como "Sem senha".</p>
+            </div>
+            <div>
+              <button type="submit" class="px-5 py-2.5 bg-red-brand text-white font-semibold rounded text-sm transition">Adicionar servidor</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
 
@@ -1334,6 +1414,163 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
         if (statusDash) statusDash.innerHTML = '<span class="text-red-400 font-bold">Erro ✕</span>';
       }
     }
+
+    // ---- Servidores do painel (aba Servidores) ----
+    // Usa as actions admin_servers_* de api.php (mesmo padrão do
+    // testSigmaConnection: fetch com FormData, mesma sessão admin).
+    // A senha nunca volta do servidor — só `has_password`.
+    let serversCache = [];
+
+    function serversEsc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function serversShowMsg(text, isError) {
+      const el = document.getElementById('servers-msg');
+      el.className = 'mb-4 p-3 rounded-lg text-sm ' + (isError ? 'bg-red-950/80 border border-red-700 text-red-300' : 'bg-emerald-950/80 border border-emerald-700 text-emerald-300');
+      el.textContent = text;
+    }
+
+    async function serversCall(action, fields) {
+      const form = new FormData();
+      if (fields) Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+      const res = await fetch('api.php?action=' + action, { method: 'POST', body: form });
+      return res.json();
+    }
+
+    async function loadServers() {
+      const list = document.getElementById('servers-list');
+      try {
+        const res = await fetch('api.php?action=admin_servers_list', { cache: 'no-store' });
+        const data = await res.json();
+        if (!data.ok) {
+          list.innerHTML = '<p class="text-sm text-red-300">' + serversEsc(data.error || 'Não foi possível carregar os servidores.') + '</p>';
+          return;
+        }
+        if (data.table_missing) {
+          list.innerHTML = '<p class="text-sm text-amber-300">A tabela de servidores ainda não existe no banco. Aplique a migração <span class="font-mono text-white">php-backend/migration-panel-servers.sql</span> no banco e recarregue.</p>';
+          return;
+        }
+        serversCache = Array.isArray(data.servers) ? data.servers : [];
+        renderServers();
+        document.getElementById('srv-add-name').value = serversCache.length > 0 ? 'Reserva' : 'Principal';
+      } catch (e) {
+        list.innerHTML = '<p class="text-sm text-red-300">Não foi possível carregar os servidores. Verifique a conexão e tente de novo.</p>';
+      }
+    }
+
+    function renderServers() {
+      const list = document.getElementById('servers-list');
+      if (serversCache.length === 0) {
+        list.innerHTML = '<p class="text-[13px] text-white/55">Nenhum servidor cadastrado.</p>';
+        return;
+      }
+      list.innerHTML = serversCache.map(s => {
+        const badge = s.is_active
+          ? '<span class="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800 rounded-full text-xs font-semibold">Ativo</span>'
+          : '<span class="px-2 py-0.5 bg-gray-800 text-gray-300 border border-gray-700 rounded-full text-xs font-semibold">Reserva</span>';
+        const pwd = s.has_password
+          ? '<span class="px-2 py-0.5 bg-gray-800 text-gray-300 border border-gray-700 rounded-full text-xs">Com senha</span>'
+          : '<span class="px-2 py-0.5 bg-amber-950 text-amber-400 border border-amber-800 rounded-full text-xs font-semibold">Sem senha</span>';
+        const activateBtn = s.is_active ? '' : '<button onclick="activateServer(' + s.id + ')" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded">Ativar</button>';
+        return '<div class="p-4 bg-gray-900/50 rounded-lg border border-gray-800">'
+          + '<div class="flex flex-wrap items-center justify-between gap-2">'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="font-semibold text-white">' + serversEsc(s.name) + '</span>' + badge + pwd + '</div>'
+          + '<div class="flex items-center gap-2">' + activateBtn
+          + '<button onclick="startEditServer(' + s.id + ')" class="px-3 py-1 bg-gray-800 hover:bg-gray-700 text-white text-xs font-semibold rounded">Editar</button>'
+          + '<button onclick="deleteServer(' + s.id + ')" class="px-3 py-1 bg-red-800 hover:bg-red-700 text-white text-xs font-semibold rounded">Excluir</button>'
+          + '</div></div>'
+          + '<div class="mt-2 text-sm text-gray-300 font-mono break-all">' + serversEsc(s.url) + '</div>'
+          + '<div class="text-xs text-gray-500 mt-1">Usuário do painel: ' + serversEsc(s.username || '—') + '</div>'
+          + '</div>';
+      }).join('');
+    }
+
+    async function addServer(ev) {
+      ev.preventDefault();
+      const name = document.getElementById('srv-add-name').value.trim();
+      const url = document.getElementById('srv-add-url').value.trim();
+      const username = document.getElementById('srv-add-user').value.trim();
+      const password = document.getElementById('srv-add-pass').value;
+      try {
+        const data = await serversCall('admin_servers_create', { name, url, username, password });
+        if (!data.ok) { serversShowMsg(data.error || 'Não foi possível adicionar o servidor.', true); return; }
+        document.getElementById('srv-add-url').value = '';
+        document.getElementById('srv-add-user').value = '';
+        document.getElementById('srv-add-pass').value = '';
+        serversShowMsg('Servidor adicionado.');
+        loadServers();
+      } catch (e) {
+        serversShowMsg('Não foi possível adicionar o servidor. Verifique a conexão e tente de novo.', true);
+      }
+    }
+
+    function startEditServer(id) {
+      const s = serversCache.find(x => x.id === id);
+      if (!s) return;
+      document.getElementById('srv-edit-id').value = s.id;
+      document.getElementById('srv-edit-name').value = s.name;
+      document.getElementById('srv-edit-url').value = s.url;
+      document.getElementById('srv-edit-user').value = s.username || '';
+      document.getElementById('srv-edit-pass').value = '';
+      const panel = document.getElementById('servers-edit');
+      panel.classList.remove('hidden');
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function saveEditServer(ev) {
+      ev.preventDefault();
+      const id = document.getElementById('srv-edit-id').value;
+      const name = document.getElementById('srv-edit-name').value.trim();
+      const url = document.getElementById('srv-edit-url').value.trim();
+      const username = document.getElementById('srv-edit-user').value.trim();
+      const password = document.getElementById('srv-edit-pass').value;
+      try {
+        const data = await serversCall('admin_servers_update', { id, name, url, username, password });
+        if (!data.ok) { serversShowMsg(data.error || 'Não foi possível salvar o servidor.', true); return; }
+        document.getElementById('servers-edit').classList.add('hidden');
+        serversShowMsg('Servidor atualizado.');
+        loadServers();
+      } catch (e) {
+        serversShowMsg('Não foi possível salvar o servidor. Verifique a conexão e tente de novo.', true);
+      }
+    }
+
+    async function deleteServer(id) {
+      const s = serversCache.find(x => x.id === id);
+      if (!s) return;
+      if (!window.confirm('Excluir o servidor "' + s.name + '"? Essa ação não pode ser desfeita.')) return;
+      try {
+        const data = await serversCall('admin_servers_delete', { id });
+        if (!data.ok) { serversShowMsg(data.error || 'Não foi possível excluir o servidor.', true); return; }
+        serversShowMsg('Servidor excluído.');
+        loadServers();
+      } catch (e) {
+        serversShowMsg('Não foi possível excluir o servidor. Verifique a conexão e tente de novo.', true);
+      }
+    }
+
+    async function activateServer(id) {
+      const s = serversCache.find(x => x.id === id);
+      if (!s) return;
+      let warn = '';
+      if (!s.has_password) warn = ' O servidor "' + s.name + '" está sem senha configurada. Ativar mesmo assim? Os filmes podem não carregar até a senha ser preenchida.';
+      if (!window.confirm('Ativar o servidor "' + s.name + '"? O site e o aplicativo passam a usar ele.' + warn)) return;
+      try {
+        const data = await serversCall('admin_servers_activate', { id });
+        if (!data.ok) { serversShowMsg(data.error || 'Não foi possível ativar o servidor.', true); return; }
+        // Recarrega na aba Servidores para os campos da aba Servidor Sigma
+        // refletirem o painel novo.
+        location.hash = '#tab-servers';
+        location.reload();
+      } catch (e) {
+        serversShowMsg('Não foi possível ativar o servidor. Verifique a conexão e tente de novo.', true);
+      }
+    }
+
+    // Volta para a aba Servidores depois do reload pós-ativação.
+    if (location.hash === '#tab-servers') showTab('tab-servers');
+    loadServers();
   </script>
 </body>
 </html>
