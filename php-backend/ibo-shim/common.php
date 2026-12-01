@@ -40,6 +40,10 @@ function ibo_pdo() {
 }
 
 // ---- settings do painel (modo db: tabela settings id=1) ----
+// Servidores do painel (tabela panel_servers, gerenciada no admin
+// "Servidores"): se existir uma linha ativa, url/usuário/senha do painel
+// vêm DELA; sem a tabela ou sem linha ativa, vale o settings id=1 como
+// sempre. Nunca quebra: qualquer erro aqui só ignora a tabela.
 function ibo_settings($pdo) {
     $defaults = [
         'sigma_url' => '',
@@ -55,6 +59,19 @@ function ibo_settings($pdo) {
     if (!$row) return $defaults;
     foreach ($defaults as $k => $v) {
         if (isset($row[$k]) && $row[$k] !== '') $defaults[$k] = $row[$k];
+    }
+    try {
+        $has = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+        if ($has) {
+            $active = $pdo->query("SELECT * FROM panel_servers WHERE is_active = 1 LIMIT 1")->fetch();
+            if ($active) {
+                if (trim((string)($active['url'] ?? '')) !== '') $defaults['sigma_url'] = $active['url'];
+                $defaults['sigma_username'] = (string)($active['username'] ?? '');
+                $defaults['sigma_password'] = (string)($active['password'] ?? '');
+            }
+        }
+    } catch (Exception $e) {
+        // sem a tabela (banco antigo): usa o settings id=1 como sempre
     }
     return $defaults;
 }

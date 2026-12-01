@@ -37,6 +37,26 @@ try {
     die("Erro de conexão com o banco de dados. Verifique as credenciais no config.php.");
 }
 
+// Servidores do painel (tabela panel_servers, gerenciada no admin
+// "Servidores"): se existir uma linha ativa, o painel usado pelo app e
+// pelo shim é ELA — url, usuário e senha vêm da linha ativa. Sem a tabela
+// ou sem linha ativa, vale o settings id=1 como sempre (fallback exato).
+// Nunca quebra: qualquer erro aqui só ignora a tabela e usa o settings.
+function apply_active_panel_server($pdo, $merged) {
+    try {
+        $has = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+        if (!$has) return $merged;
+        $row = $pdo->query("SELECT * FROM panel_servers WHERE is_active = 1 LIMIT 1")->fetch();
+        if (!$row) return $merged;
+        if (trim((string)($row['url'] ?? '')) !== '') $merged['sigma_url'] = $row['url'];
+        $merged['sigma_username'] = (string)($row['username'] ?? '');
+        $merged['sigma_password'] = (string)($row['password'] ?? '');
+    } catch (Throwable $e) {
+        error_log('apply_active_panel_server: ' . $e->getMessage());
+    }
+    return $merged;
+}
+
 // Função para buscar configurações do Sigma e gerais
 // (mescla com os padrões: se o banco ainda for o antigo, sem as colunas
 // mp_access_token/pix_key, elas voltam vazias em vez de quebrar)
@@ -104,6 +124,9 @@ function get_settings($pdo) {
     // nunca veem o valor cru. (O admin já salva normalizado; os `if`s
     // locais em create_order/test_gateway ficam como defesa.)
     if (($merged['payment_gateway'] ?? '') === 'pagbank') $merged['payment_gateway'] = 'picpay';
+    // Servidor do painel: a linha ativa de panel_servers (quando existir)
+    // vence sobre o sigma_url/username/password do settings id=1.
+    $merged = apply_active_panel_server($pdo, $merged);
     return $merged;
 }
 

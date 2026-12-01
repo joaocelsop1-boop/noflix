@@ -90,6 +90,8 @@ export type PhpUser = {
   plan_name: string | null;
   expires_at: string | null;
   status: string;
+  /** Papel no painel (o `me` do PHP devolve; "admin" libera o admin). */
+  role?: string | null;
 };
 
 export type PhpMe = {
@@ -115,9 +117,16 @@ export async function phpMe(cookies?: string | null): Promise<PhpMe | null> {
   }
   const data = result.data as Partial<PhpMe>;
   if (typeof data.loggedIn !== "boolean") return null;
+  const rawUser = (data.user ?? null) as (PhpUser & { role?: string | null }) | null;
   return {
     loggedIn: data.loggedIn,
-    user: (data.user ?? null) as PhpUser | null,
+    user:
+      rawUser === null
+        ? null
+        : {
+            ...rawUser,
+            role: rawUser.role ?? null,
+          },
     canWatch: data.canWatch === true,
     sessionEnded: data.sessionEnded === true,
   };

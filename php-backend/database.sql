@@ -177,6 +177,34 @@ CREATE TABLE IF NOT EXISTS `user_ratings` (
   FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- 8. Tabela de Servidores do painel (Xtream/Sigma) — o dono gerencia no
+-- admin "Servidores" (Configurações no app): adicionar, editar, excluir e
+-- ativar. Só um servidor fica ativo por vez; o ativo é o que o app web e
+-- o shim usam (ver get_settings() em config.php e ibo_settings() no shim).
+CREATE TABLE IF NOT EXISTS `panel_servers` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `name` VARCHAR(100) NOT NULL,
+  `url` VARCHAR(255) NOT NULL,
+  `username` VARCHAR(100) NOT NULL DEFAULT '',
+  `password` VARCHAR(100) NOT NULL DEFAULT '',
+  `is_active` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- Servidor atual (settings id=1) vira o "Principal" ativo — só se ainda
+-- não existir nenhum servidor e a URL salva não estiver vazia.
+INSERT INTO `panel_servers` (`name`, `url`, `username`, `password`, `is_active`)
+SELECT 'Principal', `sigma_url`, `sigma_username`, `sigma_password`, 1
+FROM `settings`
+WHERE `id` = 1 AND `sigma_url` <> ''
+  AND NOT EXISTS (SELECT 1 FROM `panel_servers`);
+
+-- Servidor reserva (o dono preenche usuário/senha no admin depois).
+INSERT INTO `panel_servers` (`name`, `url`, `username`, `password`, `is_active`)
+SELECT 'Reserva', 'http://zro1.site:80', '', '', 0
+WHERE NOT EXISTS (SELECT 1 FROM `panel_servers` WHERE `url` = 'http://zro1.site:80');
+
 -- Colunas do Pix (reimportação por cima de um banco antigo): o CREATE TABLE
 -- acima já inclui mp_access_token e pix_key, então estes ALTERs são só uma
 -- rede de segurança. Eles ficam NO FIM de propósito: o "ADD COLUMN IF NOT

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ProfileAvatar } from "@/components/avatar";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -13,13 +13,14 @@ import { formatDateBR } from "@/lib/panel";
 import { ACCENTS, MATURITY, type MaturityLevel } from "@/lib/avatars";
 import { PLAYERS, QUALITIES } from "@/lib/players";
 import { cn } from "@/lib/cn";
-import { appUrl } from "@/lib/paths";
+import { appUrl, apiUrl } from "@/lib/paths";
 
 const TABS = [
   { id: "profile", label: "Perfis" },
   { id: "appearance", label: "Aparência" },
   { id: "playback", label: "Reprodução" },
   { id: "privacy", label: "Privacidade e dados" },
+  { id: "servers", label: "Servidores" },
   { id: "developer", label: "Desenvolvedor" },
   { id: "about", label: "About & legal" },
 ] as const;
@@ -32,10 +33,13 @@ export function SettingsScreen() {
   const { settings, updateSettings, resetSettings } = useStore();
   const [tab, setTab] = useState<TabId>((params.get("tab") as TabId) ?? "profile");
   /* tudo51 (M3): a aba Desenvolvedor só existe para admin — o `me` do PHP
-     traz user.role; sem ele, ninguém é admin (fail-closed). */
+     traz user.role; sem ele, ninguém é admin (fail-closed). O mesmo vale
+     para a aba Servidores (troca o painel Xtream do app). */
   const { me } = usePanelMe();
   const isAdmin = me?.user?.role === "admin";
-  const visibleTabs = TABS.filter((t) => t.id !== "developer" || isAdmin);
+  const visibleTabs = TABS.filter(
+    (t) => (t.id !== "developer" && t.id !== "servers") || isAdmin,
+  );
 
   useEffect(() => {
     const fromUrl = params.get("tab") as TabId | null;
@@ -43,7 +47,7 @@ export function SettingsScreen() {
   }, [params]);
 
   useEffect(() => {
-    if (tab === "developer" && me && !isAdmin) setTab("profile");
+    if ((tab === "developer" || tab === "servers") && me && !isAdmin) setTab("profile");
   }, [tab, me, isAdmin]);
 
   const select = (id: TabId) => {
@@ -91,6 +95,7 @@ export function SettingsScreen() {
               {tab === "appearance" && <AppearancePanel />}
               {tab === "playback" && <PlaybackPanel />}
               {tab === "privacy" && <PrivacyPanel />}
+              {tab === "servers" && isAdmin && <ServersPanel />}
               {tab === "developer" && isAdmin && <DeveloperPanel />}
               {tab === "about" && <AboutPanel />}
             </div>
@@ -584,6 +589,421 @@ function PlaybackPanel() {
           value={settings.autoplayNext}
           onChange={(value) => updateSettings({ autoplayNext: value })}
         />
+      </Panel>
+    </div>
+  );
+}
+
+/* ------------------------------------------------- servidores do painel */
+
+type PanelServer = {
+  id: number;
+  name: string;
+  url: string;
+  username: string;
+  is_active: boolean;
+  has_password: boolean;
+};
+
+type ServerFormState = {
+  name: string;
+  url: string;
+  username: string;
+  password: string;
+};
+
+const EMPTY_SERVER_FORM: ServerFormState = { name: "", url: "", username: "", password: "" };
+
+/* Aba Servidores (só admin): os painéis Xtream/Sigma que alimentam o app.
+   O servidor ATIVO é o que o site e o aplicativo usam; trocar o ativo
+   invalida o catálogo em cache e o próximo acesso já busca no painel novo.
+   A senha nunca volta do servidor — só um marcador "tem senha". */
+function ServersPanel() {
+  const [servers, setServers] = useState<PanelServer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tableMissing, setTableMissing] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [addForm, setAddForm] = useState<ServerFormState>(EMPTY_SERVER_FORM);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editForm, setEditForm] = useState<ServerFormState>(EMPTY_SERVER_FORM);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(apiUrl("/api/admin/servers"), { cache: "no-store" });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        servers?: PanelServer[];
+        table_missing?: boolean;
+      };
+      if (!res.ok || data.ok === false) {
+        setError(typeof data.error === "string" ? data.error : "Não foi possível carregar os servidores.");
+        setServers([]);
+        return;
+      }
+      setServers(Array.isArray(data.servers) ? data.servers : []);
+      setTableMissing(data.table_missing === true);
+    } catch {
+      setError("Não foi possível carregar os servidores. Verifique a conexão e tente de novo.");
+      setServers([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const readError = async (res: Response): Promise<string> => {
+    try {
+      const data = (await res.json()) as { error?: string };
+      return typeof data.error === "string" && data.error !== "" ? data.error : "Algo deu errado. Tente de novo.";
+    } catch {
+      return "Algo deu errado. Tente de novo.";
+    }
+  };
+
+  const startAdd = () => {
+    setAddForm({ ...EMPTY_SERVER_FORM, name: servers.length > 0 ? "Reserva" : "Principal" });
+    setShowAdd(true);
+    setMessage("");
+    setError("");
+  };
+
+  const submitAdd = async () => {
+    setSaving(true);
+    setMessage("");
+    setError("");
+    try {
+      const res = await fetch(apiUrl("/api/admin/servers"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(addForm),
+      });
+      if (!res.ok) {
+        setError(await readError(res));
+        return;
+      }
+      setShowAdd(false);
+      setAddForm(EMPTY_SERVER_FORM);
+      setMessage("Servidor adicionado.");
+      await load();
+    } catch {
+      setError("Não foi possível adicionar o servidor. Verifique a conexão e tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (server: PanelServer) => {
+    setEditingId(server.id);
+    setEditForm({ name: server.name, url: server.url, username: server.username, password: "" });
+    setMessage("");
+    setError("");
+  };
+
+  const submitEdit = async (id: number) => {
+    setSaving(true);
+    setMessage("");
+    setError("");
+    try {
+      const res = await fetch(apiUrl(`/api/admin/servers/${id}`), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(editForm),
+      });
+      if (!res.ok) {
+        setError(await readError(res));
+        return;
+      }
+      setEditingId(null);
+      setMessage("Servidor atualizado.");
+      await load();
+    } catch {
+      setError("Não foi possível salvar o servidor. Verifique a conexão e tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const activate = async (server: PanelServer) => {
+    if (!server.has_password) {
+      const ok = window.confirm(
+        `O servidor "${server.name}" está sem senha configurada. Ativar mesmo assim? Os filmes podem não carregar até a senha ser preenchida.`,
+      );
+      if (!ok) return;
+    } else if (
+      !window.confirm(`Ativar o servidor "${server.name}"? O site e o aplicativo passam a usar ele.`)
+    ) {
+      return;
+    }
+    setSaving(true);
+    setMessage("");
+    setError("");
+    try {
+      const res = await fetch(apiUrl(`/api/admin/servers/${server.id}/activate`), { method: "POST" });
+      if (!res.ok) {
+        setError(await readError(res));
+        return;
+      }
+      setMessage(`Servidor "${server.name}" ativado. O catálogo vai ser recarregado do painel novo.`);
+      await load();
+    } catch {
+      setError("Não foi possível ativar o servidor. Verifique a conexão e tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (server: PanelServer) => {
+    if (!window.confirm(`Excluir o servidor "${server.name}"? Essa ação não pode ser desfeita.`)) return;
+    setSaving(true);
+    setMessage("");
+    setError("");
+    try {
+      const res = await fetch(apiUrl(`/api/admin/servers/${server.id}`), { method: "DELETE" });
+      if (!res.ok) {
+        setError(await readError(res));
+        return;
+      }
+      setMessage(`Servidor "${server.name}" excluído.`);
+      await load();
+    } catch {
+      setError("Não foi possível excluir o servidor. Verifique a conexão e tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputClass =
+    "w-full rounded-md border border-white/15 bg-black/40 px-3 py-2 text-sm text-white outline-none transition focus:border-[var(--nf-accent)]";
+
+  return (
+    <div className="space-y-5">
+      <Panel
+        title="Servidores do painel"
+        hint="Os painéis Xtream/Sigma que alimentam o site e o aplicativo. O servidor ativo é o usado agora — se ele cair, ative o reserva aqui."
+      >
+        {loading ? (
+          <p className="text-[13px] text-white/55">Carregando servidores…</p>
+        ) : tableMissing ? (
+          <p className="text-[13px] leading-relaxed text-white/70">
+            A tabela de servidores ainda não existe no banco. Aplique a migração{" "}
+            <span className="font-mono text-white">php-backend/migration-panel-servers.sql</span> no
+            banco e recarregue esta página.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {servers.map((server) => (
+              <div
+                key={server.id}
+                className="rounded-lg border border-white/10 bg-black/25 px-3 py-3"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-white">
+                      <span className="truncate">{server.name}</span>
+                      {server.is_active ? (
+                        <span className="rounded bg-[var(--nf-accent)] px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-white">
+                          Ativo
+                        </span>
+                      ) : (
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-white/60">
+                          Reserva
+                        </span>
+                      )}
+                      {!server.has_password && (
+                        <span className="rounded bg-[#ff5c5c]/15 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-[#ff8080]">
+                          Sem senha
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-white/45">{server.url}</p>
+                    <p className="text-[11px] text-white/35">
+                      Usuário do painel: {server.username !== "" ? server.username : "—"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {!server.is_active && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void activate(server)}
+                        className="rounded-md bg-[var(--nf-accent)] px-3 py-1.5 text-[12px] font-semibold text-white transition disabled:opacity-50"
+                      >
+                        Ativar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => startEdit(server)}
+                      className="rounded-md border border-white/20 px-3 py-1.5 text-[12px] text-white/80 transition hover:border-white hover:text-white disabled:opacity-50"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void remove(server)}
+                      className="rounded-md border border-[#ff5c5c]/40 px-3 py-1.5 text-[12px] text-[#ff8080] transition hover:bg-[#ff5c5c]/10 disabled:opacity-50"
+                    >
+                      Excluir
+                    </button>
+                  </div>
+                </div>
+
+                {editingId === server.id && (
+                  <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Nome">
+                        <input
+                          value={editForm.name}
+                          maxLength={100}
+                          onChange={(event) => setEditForm({ ...editForm, name: event.target.value })}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="URL do servidor">
+                        <input
+                          value={editForm.url}
+                          maxLength={255}
+                          placeholder="http://seuservidor.com:80"
+                          onChange={(event) => setEditForm({ ...editForm, url: event.target.value })}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Usuário do painel">
+                        <input
+                          value={editForm.username}
+                          maxLength={100}
+                          onChange={(event) => setEditForm({ ...editForm, username: event.target.value })}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Senha do painel">
+                        <input
+                          type="password"
+                          value={editForm.password}
+                          maxLength={100}
+                          placeholder="Deixe em branco para manter"
+                          autoComplete="new-password"
+                          onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
+                          className={inputClass}
+                        />
+                      </Field>
+                    </div>
+                    <p className="text-[11px] text-white/35">
+                      Senha em branco = mantém a senha atual.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void submitEdit(server.id)}
+                        className="rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-white transition disabled:opacity-50"
+                      >
+                        Salvar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setEditingId(null)}
+                        className="rounded-md border border-white/20 px-4 py-2 text-[13px] text-white/80 transition hover:border-white hover:text-white disabled:opacity-50"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+            {servers.length === 0 && (
+              <p className="text-[13px] text-white/55">Nenhum servidor cadastrado.</p>
+            )}
+          </div>
+        )}
+
+        {message !== "" && <p className="mt-3 text-[12.5px] text-emerald-300">{message}</p>}
+        {error !== "" && <p className="mt-3 text-[12.5px] text-[#ff8080]">{error}</p>}
+
+        {!tableMissing &&
+          (showAdd ? (
+            <div className="mt-4 space-y-3 rounded-lg border border-white/10 bg-black/25 p-3">
+              <p className="text-[13px] font-semibold text-white">Adicionar servidor</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Nome">
+                  <input
+                    value={addForm.name}
+                    maxLength={100}
+                    placeholder="Reserva"
+                    onChange={(event) => setAddForm({ ...addForm, name: event.target.value })}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="URL do servidor">
+                  <input
+                    value={addForm.url}
+                    maxLength={255}
+                    placeholder="http://zro1.site:80"
+                    onChange={(event) => setAddForm({ ...addForm, url: event.target.value })}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Usuário do painel">
+                  <input
+                    value={addForm.username}
+                    maxLength={100}
+                    onChange={(event) => setAddForm({ ...addForm, username: event.target.value })}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Senha do painel">
+                  <input
+                    type="password"
+                    value={addForm.password}
+                    maxLength={100}
+                    autoComplete="new-password"
+                    onChange={(event) => setAddForm({ ...addForm, password: event.target.value })}
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void submitAdd()}
+                  className="rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-white transition disabled:opacity-50"
+                >
+                  Adicionar servidor
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setShowAdd(false)}
+                  className="rounded-md border border-white/20 px-4 py-2 text-[13px] text-white/80 transition hover:border-white hover:text-white disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={loading || saving}
+              onClick={startAdd}
+              className="mt-4 rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-white transition disabled:opacity-50"
+            >
+              Adicionar servidor
+            </button>
+          ))}
       </Panel>
     </div>
   );

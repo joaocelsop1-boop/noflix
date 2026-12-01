@@ -986,6 +986,37 @@ function approve_order_auto($pdo, $order, $settings) {
     }
 }
 
+// ---------- Servidores do painel (tabela panel_servers) ----------
+// CRUD do admin "Servidores" (Configurações no app). A senha NUNCA volta
+// nas respostas: só `has_password`. O servidor ATIVO é o que get_settings()
+// e o shim usam — trocar o ativo invalida os caches do catálogo/M3U.
+function panel_servers_table_exists($pdo) {
+    try {
+        return (bool)$pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function panel_server_public($row) {
+    return [
+        'id' => (int)$row['id'],
+        'name' => (string)$row['name'],
+        'url' => (string)$row['url'],
+        'username' => (string)($row['username'] ?? ''),
+        'is_active' => (int)$row['is_active'] === 1,
+        'has_password' => (($row['password'] ?? '') !== ''),
+    ];
+}
+
+function panel_server_validate_url($raw) {
+    $url = normalize_panel_url(trim((string)$raw));
+    if ($url === '') return '';
+    $host = parse_url($url, PHP_URL_HOST);
+    if (empty($host)) return '';
+    return $url;
+}
+
 // ---------- ações ----------
 switch ($action) {
     case 'test_connection':
@@ -1019,6 +1050,140 @@ switch ($action) {
                 echo json_encode(['success' => false, 'message' => 'Servidor respondeu, mas usuário ou senha inválidos.']);
             }
         }
+        break;
+
+    case 'admin_servers_list':
+        api_require_admin();
+        if (!panel_servers_table_exists($pdo)) {
+            echo json_encode(['ok' => true, 'servers' => [], 'table_missing' => true]);
+            break;
+        }
+        $rows = $pdo->query("SELECT * FROM panel_servers ORDER BY id ASC")->fetchAll();
+        echo json_encode(['ok' => true, 'servers' => array_map('panel_server_public', $rows)]);
+        break;
+
+    case 'admin_servers_create':
+        api_require_admin();
+        if (!panel_servers_table_exists($pdo)) {
+            api_auth_error('Tabela panel_servers não existe. Aplique a migração php-backend/migration-panel-servers.sql no banco.', 500);
+            break;
+        }
+        $cName = trim((string)api_post_field('name', ''));
+        $cUrl = panel_server_validate_url(api_post_field('url', ''));
+        $cUser = trim((string)api_post_field('username', ''));
+        $cPass = (string)api_post_field('password', '');
+        if ($cName === '') {
+            api_auth_error('Informe o nome do servidor.', 400);
+            break;
+        }
+        if ($cUrl === '') {
+            api_auth_error('URL do servidor inválida. Use http:// ou https://, ex.: http://zro1.site:80', 400);
+            break;
+        }
+        $count = (int)$pdo->query("SELECT COUNT(*) FROM panel_servers")->fetchColumn();
+        $stmt = $pdo->prepare("INSERT INTO panel_servers (name, url, username, password, is_active) VALUES (?, ?, ?, ?, ?)");
+        $stmt->execute([mb_substr($cName, 0, 100), $cUrl, mb_substr($cUser, 0, 100), mb_substr($cPass, 0, 100), $count === 0 ? 1 : 0]);
+        $row = $pdo->query("SELECT * FROM panel_servers WHERE id = " . (int)$pdo->lastInsertId() . " LIMIT 1")->fetch();
+        echo json_encode(['ok' => true, 'server' => panel_server_public($row)]);
+        break;
+
+    case 'admin_servers_update':
+        api_require_admin();
+        if (!panel_servers_table_exists($pdo)) {
+            api_auth_error('Tabela panel_servers não existe. Aplique a migração php-backend/migration-panel-servers.sql no banco.', 500);
+            break;
+        }
+        $uId = (int)(api_post_field('id', '') !== '' ? api_post_field('id') : ($_GET['id'] ?? 0));
+        $uRow = $pdo->prepare("SELECT * FROM panel_servers WHERE id = ? LIMIT 1");
+        $uRow->execute([$uId]);
+        $uOld = $uRow->fetch();
+        if (!$uOld) {
+            api_auth_error('Servidor não encontrado.', 404);
+            break;
+        }
+        $uName = trim((string)api_post_field('name', ''));
+        $uUrl = panel_server_validate_url(api_post_field('url', ''));
+        $uUser = trim((string)api_post_field('username', ''));
+        $uPass = (string)api_post_field('password', '');
+        if ($uName === '') {
+            api_auth_error('Informe o nome do servidor.', 400);
+            break;
+        }
+        if ($uUrl === '') {
+            api_auth_error('URL do servidor inválida. Use http:// ou https://, ex.: http://zro1.site:80', 400);
+            break;
+        }
+        if ($uPass !== '') {
+            $stmt = $pdo->prepare("UPDATE panel_servers SET name = ?, url = ?, username = ?, password = ? WHERE id = ?");
+            $stmt->execute([mb_substr($uName, 0, 100), $uUrl, mb_substr($uUser, 0, 100), mb_substr($uPass, 0, 100), $uId]);
+        } else {
+            // Senha em branco = manter a atual.
+            $stmt = $pdo->prepare("UPDATE panel_servers SET name = ?, url = ?, username = ? WHERE id = ?");
+            $stmt->execute([mb_substr($uName, 0, 100), $uUrl, mb_substr($uUser, 0, 100), $uId]);
+        }
+        $row = $pdo->query("SELECT * FROM panel_servers WHERE id = " . $uId . " LIMIT 1")->fetch();
+        echo json_encode(['ok' => true, 'server' => panel_server_public($row)]);
+        break;
+
+    case 'admin_servers_delete':
+        api_require_admin();
+        if (!panel_servers_table_exists($pdo)) {
+            api_auth_error('Tabela panel_servers não existe. Aplique a migração php-backend/migration-panel-servers.sql no banco.', 500);
+            break;
+        }
+        $dId = (int)(api_post_field('id', '') !== '' ? api_post_field('id') : ($_GET['id'] ?? 0));
+        $dRow = $pdo->prepare("SELECT * FROM panel_servers WHERE id = ? LIMIT 1");
+        $dRow->execute([$dId]);
+        $dOld = $dRow->fetch();
+        if (!$dOld) {
+            api_auth_error('Servidor não encontrado.', 404);
+            break;
+        }
+        if ((int)$dOld['is_active'] === 1) {
+            api_auth_error('Não é possível excluir o servidor ativo. Ative outro servidor antes de excluir este.', 400);
+            break;
+        }
+        $count = (int)$pdo->query("SELECT COUNT(*) FROM panel_servers")->fetchColumn();
+        if ($count <= 1) {
+            api_auth_error('Não é possível excluir o último servidor. Adicione outro servidor antes.', 400);
+            break;
+        }
+        $pdo->prepare("DELETE FROM panel_servers WHERE id = ?")->execute([$dId]);
+        echo json_encode(['ok' => true]);
+        break;
+
+    case 'admin_servers_activate':
+        api_require_admin();
+        if (!panel_servers_table_exists($pdo)) {
+            api_auth_error('Tabela panel_servers não existe. Aplique a migração php-backend/migration-panel-servers.sql no banco.', 500);
+            break;
+        }
+        $aId = (int)(api_post_field('id', '') !== '' ? api_post_field('id') : ($_GET['id'] ?? 0));
+        $aRow = $pdo->prepare("SELECT * FROM panel_servers WHERE id = ? LIMIT 1");
+        $aRow->execute([$aId]);
+        $aOld = $aRow->fetch();
+        if (!$aOld) {
+            api_auth_error('Servidor não encontrado.', 404);
+            break;
+        }
+        try {
+            $pdo->beginTransaction();
+            $pdo->exec("UPDATE panel_servers SET is_active = 0");
+            $stmt = $pdo->prepare("UPDATE panel_servers SET is_active = 1 WHERE id = ?");
+            $stmt->execute([$aId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('admin_servers_activate: ' . $e->getMessage());
+            api_auth_error('Não foi possível ativar o servidor. Tente de novo.', 500);
+            break;
+        }
+        // Trocar de servidor invalida o catálogo em cache (arquivo + MySQL)
+        // e a lista M3U do shim — o próximo acesso busca no painel novo.
+        clear_catalog_cache();
+        @unlink(__DIR__ . '/cache/m3u-plus.txt');
+        $row = $pdo->query("SELECT * FROM panel_servers WHERE id = " . $aId . " LIMIT 1")->fetch();
+        echo json_encode(['ok' => true, 'server' => panel_server_public($row)]);
         break;
 
     case 'get_live_categories':

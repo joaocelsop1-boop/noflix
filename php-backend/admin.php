@@ -96,6 +96,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 intval($_POST['affiliate_percent']),
                 intval($_POST['trial_hours']),
             ]);
+            // Servidores do painel (tabela panel_servers): se existir uma
+            // linha ativa, ela é a fonte do painel — espelha a URL/usuário/
+            // senha nela também, senão o campo acima pareceria não salvar.
+            try {
+                $hasServers = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+                if ($hasServers) {
+                    $active = $pdo->query("SELECT id FROM panel_servers WHERE is_active = 1 LIMIT 1")->fetch();
+                    if ($active) {
+                        $stmt = $pdo->prepare("UPDATE panel_servers SET url = ?, username = ?, password = ? WHERE id = ?");
+                        $stmt->execute([$newUrl, $newUser, $newPass, (int)$active['id']]);
+                    }
+                }
+            } catch (Throwable $e) {
+                error_log('save_settings panel_servers: ' . $e->getMessage());
+            }
             clear_catalog_cache(); // trocar de servidor invalida o catálogo em cache
             $msg = "Configurações do servidor Sigma atualizadas com sucesso!";
             if ($newUrl !== trim($_POST['sigma_url'])) {
