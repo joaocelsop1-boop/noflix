@@ -226,6 +226,46 @@ function serve_playlist($url) {
     exit;
 }
 
+// ---------- playlist do painel COM failover automático ----------
+// Igual ao serve_playlist, mas a busca tenta os servidores da tabela
+// panel_servers em ordem e PROMOVE o reserva se ele responder primeiro
+// (ver panel_request_with_failover em config.php). Usado nas três rotas
+// de playlist do painel (?pl=, ao vivo e VOD .m3u8). O ?x= (token opaco)
+// continua no serve_playlist comum: aquela URL já é direta, não é do painel.
+function serve_playlist_panel($kind, $rest) {
+    global $pdo;
+    $res = panel_request_with_failover($pdo, '/' . $kind . '/{USER}/{PASS}/' . $rest, [], 25, 'any');
+    if ($res['error']) stream_fail(502, 'Playlist indisponivel.');
+    // Se o failover promoveu outro servidor, a reescrita tem que usar o
+    // host NOVO — senão as URLs do reserva voltariam diretas (ou virariam
+    // token sem necessidade) em vez de stream.php?seg=.
+    if (!empty($res['server'])) stream_sync_panel_globals($res['server']);
+    header('Content-Type: application/vnd.apple.mpegurl');
+    header('Cache-Control: no-cache');
+    echo rewrite_playlist($res['body'], $res['url']);
+    exit;
+}
+
+// Atualiza os hosts/credenciais do painel em uso NESTE pedido para o
+// servidor que respondeu (após promoção). Os pedidos seguintes já leem o
+// novo ativo do banco (get_settings), mas a reescrita DESTA playlist usa
+// estes globais — sem a sincronização ela compararia com o host antigo.
+function stream_sync_panel_globals($cand) {
+    global $panelHost, $panelUser, $panelPass;
+    $url = normalize_panel_url($cand['url'] ?? '');
+    if ($url === '') return;
+    $proxy = trim((string)($cand['panel_proxy'] ?? ''));
+    $base = $proxy !== '' ? rtrim($proxy, '/') : $url;
+    $panelHost = $base;
+    $panelUser = (string)($cand['username'] ?? '');
+    $panelPass = (string)($cand['password'] ?? '');
+    $GLOBALS['panelHost'] = $base;
+    $GLOBALS['panelUser'] = $panelUser;
+    $GLOBALS['panelPass'] = $panelPass;
+    $GLOBALS['panelRealHost'] = $url;
+    $GLOBALS['panelParam'] = $proxy !== '' ? '?panel=' . urlencode($url) : '';
+}
+
 // ---------- repasse em blocos com Range ----------
 function serve_passthrough($url, $ext) {
     // SEM pre-checagem por HEAD: muitos painéis/nós não respondem HEAD no
@@ -318,7 +358,7 @@ if (isset($_GET['pl'])) {
     $v = valid_rest($_GET['pl']);
     if (!$v) stream_fail(400, 'Parametro invalido.');
     list($kind, $rest) = $v;
-    serve_playlist(panel_stream_url($kind, $rest));
+    serve_playlist_panel($kind, $rest);
 }
 
 if (isset($_GET['seg'])) {
@@ -338,7 +378,7 @@ if (!in_array($type, $ALLOWED_TYPES, true) || !ctype_digit((string)$id)) {
 }
 
 if ($type === 'live') {
-    serve_playlist(panel_stream_url('live', $id . '.m3u8'));
+    serve_playlist_panel('live', $id . '.m3u8');
 }
 
 if (!in_array($ext, $ALLOWED_EXTS, true)) $ext = 'mp4';
@@ -349,6 +389,6 @@ if (!in_array($ext, $ALLOWED_EXTS, true)) $ext = 'mp4';
    nada — ele só repassa o corpo. Vale para filme e série (o ao vivo já ia
    por serve_playlist acima). */
 if ($ext === 'm3u8') {
-    serve_playlist(panel_stream_url($type, $id . '.m3u8'));
+    serve_playlist_panel($type, $id . '.m3u8');
 }
 serve_passthrough(panel_stream_url($type, $id . '.' . $ext), $ext);

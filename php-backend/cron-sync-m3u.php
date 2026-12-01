@@ -78,15 +78,11 @@ if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || 
     exit(1);
 }
 
-$upstream = ibo_panel_base_url($settings)
-    . '/get.php?username=' . urlencode($settings['sigma_username'])
-    . '&password=' . urlencode($settings['sigma_password'])
-    . '&type=m3u_plus&output=ts';
-if (!empty($settings['panel_proxy'])) {
-    $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
-}
-
-$res = ibo_upstream_get($upstream, 180, 256 * 1024 * 1024);
+// Failover automático: se o ativo cair, o reserva responde e vira o ativo
+// (ver ibo_upstream_get_failover em ibo-shim/common.php). No modo remote
+// não há banco: o único candidato é o $settings (env), sem promoção.
+$failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
+$res = ibo_upstream_get_failover($failoverPdo, $settings, '/get.php', ['type' => 'm3u_plus', 'output' => 'ts'], 180, 256 * 1024 * 1024, 'm3u');
 if ($res['error']) {
     $detail = 'painel falhou: HTTP ' . ($res['code'] ?? '?');
     if (!empty($res['curl_error'])) $detail .= ' | curl: ' . $res['curl_error'];
@@ -100,6 +96,12 @@ if ($res['error']) {
 
 $panelHost = parse_url(ibo_panel_base_url($settings), PHP_URL_HOST);
 $realHost = parse_url(ibo_normalize_panel_url($settings['sigma_url'] ?? ''), PHP_URL_HOST);
+// Se o failover promoveu outro servidor, a lista veio dele: a reescrita
+// tem que usar o host NOVO, senão as URLs do reserva não seriam reescritas.
+if (!$res['error'] && !empty($res['server']['url'])) {
+    $srvHost = parse_url(ibo_normalize_panel_url($res['server']['url']), PHP_URL_HOST);
+    if (is_string($srvHost) && $srvHost !== '') { $panelHost = $srvHost; $realHost = $srvHost; }
+}
 $rewritten = ibo_rewrite_m3u($res['body'], $panelHost, $realHost, '&u=__U__&p=__P__');
 
 if (substr(ltrim($rewritten), 0, 7) !== '#EXTM3U') {

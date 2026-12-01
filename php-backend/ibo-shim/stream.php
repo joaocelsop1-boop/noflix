@@ -138,6 +138,35 @@ function shim_serve_playlist($url, $email, $password) {
     exit;
 }
 
+// ---------- playlist do painel COM failover automático ----------
+// Igual ao shim_serve_playlist, mas a busca tenta os servidores da tabela
+// panel_servers em ordem e PROMOVE o reserva se ele responder primeiro
+// (ver ibo_upstream_get_failover em common.php). Usado nas rotas de
+// playlist do painel (?pl= e VOD .m3u8). O ?x= (token opaco) continua no
+// caminho comum: aquela URL já é direta, não é do painel.
+function shim_serve_playlist_panel($kind, $rest, $email, $password, $settings, $pdo) {
+    $res = ibo_upstream_get_failover($pdo, $settings, '/' . $kind . '/{USER}/{PASS}/' . $rest, [], 25, 2097152, 'playlist');
+    if (!empty($res['too_big'])) {
+        // O painel devolveu o vídeo (não uma playlist) — repassa como vídeo
+        // em blocos, sem guardar em memória.
+        shim_serve_passthrough($res['url'], 'mp4');
+    }
+    if ($res['error']) ibo_text_fail(502, 'Playlist indisponivel.');
+    // Se o failover promoveu outro servidor, a reescrita usa o host NOVO —
+    // senão as URLs do reserva não seriam reescritas para stream.php?seg=.
+    if (!empty($res['server']['url'])) {
+        $srv = $res['server'];
+        $srvUrl = ibo_normalize_panel_url($srv['url']);
+        $proxy = trim((string)($srv['panel_proxy'] ?? ''));
+        $GLOBALS['shimPanelHost'] = $proxy !== '' ? rtrim($proxy, '/') : $srvUrl;
+        $GLOBALS['shimPanelRealHost'] = $srvUrl;
+    }
+    header('Content-Type: application/vnd.apple.mpegurl');
+    header('Cache-Control: no-cache');
+    echo shim_rewrite_playlist($res['body'], $res['url'], $email, $password);
+    exit;
+}
+
 function shim_serve_passthrough($url, $ext) {
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
@@ -199,6 +228,9 @@ $settings = ($mode === 'remote') ? ibo_settings_remote() : ibo_settings(ibo_pdo(
 if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || ibo_panel_base_url($settings) === '') {
     ibo_text_fail(503, 'Servidor IPTV nao configurado.');
 }
+// $pdo do failover: no modo remote não há banco (o único candidato é o
+// $settings, sem promoção).
+$failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
 $GLOBALS['shimPanelHost'] = ibo_panel_base_url($settings);
 $GLOBALS['shimPanelRealHost'] = ibo_normalize_panel_url($settings['sigma_url'] ?? '');
 
@@ -264,7 +296,7 @@ if (isset($_GET['pl'])) {
     if (!$v) ibo_text_fail(400, 'Parametro invalido.');
     list($kind, $rest) = $v;
     if ($kind === 'live') ibo_text_fail(403, 'TV ao vivo indisponivel.');
-    shim_serve_playlist(ibo_panel_stream_url($settings, $kind, $rest), $email, $password);
+    shim_serve_playlist_panel($kind, $rest, $email, $password, $settings, $failoverPdo);
 }
 
 if (isset($_GET['seg'])) {
@@ -284,7 +316,7 @@ list($kind, $rest) = $v;
 if ($kind === 'live') ibo_text_fail(403, 'TV ao vivo indisponivel.');
 $ext = strtolower(pathinfo(parse_url($rest, PHP_URL_PATH), PATHINFO_EXTENSION));
 if ($ext === 'm3u8') {
-    shim_serve_playlist(ibo_panel_stream_url($settings, $kind, $rest), $email, $password);
+    shim_serve_playlist_panel($kind, $rest, $email, $password, $settings, $failoverPdo);
 }
 if (!in_array($ext, $ALLOWED_EXTS, true)) $ext = 'mp4';
 shim_serve_passthrough(ibo_panel_stream_url($settings, $kind, $rest), $ext);

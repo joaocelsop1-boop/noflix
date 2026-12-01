@@ -159,9 +159,22 @@ foreach ($ALLOWED_PARAMS as $p) {
 $timeout = in_array($action, ['get_live_streams', 'get_vod_streams', 'get_series'], true) ? 90 : 25;
 // Libera até 128 MB para filmes e séries (o padrão era só 2 MB)
 $maxBytes = in_array($action, ['get_vod_streams', 'get_series'], true) ? (128 * 1024 * 1024) : 2097152;
-$res = ibo_upstream_get(ibo_sigma_url($settings, $action, $extra), $timeout, $maxBytes);
+// Failover automático: se o ativo cair, o reserva responde e vira o ativo
+// (ver ibo_upstream_get_failover em common.php). No modo remote não há
+// banco: o único candidato é o $settings (env), sem promoção.
+$extraParams = [];
+if ($extra !== '') parse_str(ltrim($extra, '&'), $extraParams);
+$failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
+$res = ibo_upstream_get_failover($failoverPdo, $settings, '/player_api.php', array_merge(['action' => $action], is_array($extraParams) ? $extraParams : []), $timeout, $maxBytes, 'json');
 if ($res['error']) {
     ibo_json_fail(502, 'panel-unavailable');
+}
+// Promoção aconteceu: as chamadas seguintes deste pedido (mapa de
+// categorias, limpeza de URLs) usam o servidor que respondeu.
+if (!empty($res['server']['url'])) {
+    $settings['sigma_url'] = $res['server']['url'];
+    $settings['sigma_username'] = $res['server']['username'];
+    $settings['sigma_password'] = $res['server']['password'];
 }
 
 $data = json_decode($res['body'], true);

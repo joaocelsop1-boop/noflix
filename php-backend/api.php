@@ -180,6 +180,40 @@ function call_sigma($url, $timeout = 20) {
     return ['error' => false, 'code' => $httpCode, 'data' => ($data === null ? [] : $data)];
 }
 
+// ---------- chamada ao painel COM failover automático ----------
+// Mesmo formato de retorno do call_sigma, mas tenta os servidores da
+// tabela panel_servers em ordem (ativo primeiro) e PROMOVE o reserva se
+// ele for o primeiro a responder (ver panel_request_with_failover em
+// config.php). $settings é passado por referência: se houver promoção, ele
+// passa a refletir o servidor novo (url/usuário/senha) — sem isso o
+// scrub_panel_urls() do chamador usaria os hosts do servidor antigo e
+// deixaria URLs do reserva sem limpar. O test_connection NÃO usa esta
+// função: ele testa uma URL digitada pelo admin, não a lista de servidores.
+function call_sigma_failover($pdo, &$settings, $action, $extra = '', $timeout = 20) {
+    $params = ['action' => $action];
+    if ($extra !== '') {
+        parse_str(ltrim($extra, '&'), $extraParams);
+        if (is_array($extraParams)) $params = array_merge($params, $extraParams);
+    }
+    $res = panel_request_with_failover($pdo, '/player_api.php', $params, $timeout, 'json');
+    if ($res['error']) {
+        return ['error' => true, 'message' => $res['message']];
+    }
+    // Promoção aconteceu: o $settings do chamador passa a ser o servidor
+    // que respondeu (o próximo get_settings() já leria do banco, mas as
+    // funções deste pedido — scrub_panel_urls, panel_hosts — usam este array).
+    if (!empty($res['server']['url']) && normalize_panel_url($res['server']['url']) !== normalize_panel_url($settings['sigma_url'] ?? '')) {
+        $settings['sigma_url'] = $res['server']['url'];
+        $settings['sigma_username'] = $res['server']['username'];
+        $settings['sigma_password'] = $res['server']['password'];
+    }
+    $data = json_decode($res['body'], true);
+    if ($data === null && trim((string)$res['body']) !== '') {
+        return ['error' => true, 'message' => 'Resposta inválida do painel'];
+    }
+    return ['error' => false, 'code' => $res['code'], 'data' => ($data === null ? [] : $data)];
+}
+
 function sigma_url($settings, $action, $extra = '') {
     // panel_base_url: usa o proxy (se configurado) ou a URL do painel
     // normalizada. O proxy preserva o caminho, então o /player_api.php
@@ -275,6 +309,7 @@ function filter_adult_categories($cats, $forceHide = false) {
 
 // ---------- lista com cache ----------
 function catalog_list($settings, $action, $extra, $cacheKey) {
+    global $pdo; // o failover precisa do PDO (a lista de servidores vem do banco)
     $cached = catalog_cache_get($cacheKey);
     if ($cached && (time() - $cached['mtime'] < CATALOG_CACHE_TTL)) {
         return $cached['data'];
@@ -288,8 +323,9 @@ function catalog_list($settings, $action, $extra, $cacheKey) {
     }
     // Listas do catalogo sao grandes (20 mil filmes) e o painel via proxy pode
     // levar mais que os 20 s padrao para gerar+enviar — 60 s aqui, senao o
-    // catalogo frio nunca popula o cache e os filmes somem.
-    $res = call_sigma(sigma_url($settings, $action, $extra), 60);
+    // catalogo frio nunca popula o cache e os filmes somem. Com failover:
+    // se o ativo cair, o reserva responde e vira o ativo.
+    $res = call_sigma_failover($pdo, $settings, $action, $extra, 60);
     if ($res['error']) {
         // painel falhou: devolve o cache antigo se existir, senão vazio
         if ($cached) return $cached['data'];
@@ -1335,7 +1371,7 @@ switch ($action) {
         $refreshCounts = ['movie' => 0, 'series' => 0];
         foreach ($refreshMap as $refreshKey => $spec) {
             [$refreshAction, $refreshExtra] = $spec;
-            $refreshRes = call_sigma(sigma_url($settings, $refreshAction, $refreshExtra), 60);
+            $refreshRes = call_sigma_failover($pdo, $settings, $refreshAction, $refreshExtra, 60);
             if (!$refreshRes['error'] && !empty($refreshRes['data']) && is_array($refreshRes['data'])) {
                 catalog_cache_put($refreshKey, $refreshRes['data']);
                 if ($refreshKey === 'cat_vod') $refreshCats['movie'] = $refreshRes['data'];
@@ -1380,7 +1416,7 @@ switch ($action) {
         api_require_login();
         $vodId = $_GET['vod_id'] ?? '';
         if (!ctype_digit((string)$vodId)) api_error('vod_id inválido.', 400);
-        $res = call_sigma(sigma_url($settings, 'get_vod_info', '&vod_id=' . urlencode($vodId)));
+        $res = call_sigma_failover($pdo, $settings, 'get_vod_info', '&vod_id=' . urlencode($vodId));
         if ($res['error']) {
             echo json_encode(['error' => true, 'message' => 'Não foi possível carregar os detalhes.']);
         } else {
@@ -1392,7 +1428,7 @@ switch ($action) {
         api_require_login();
         $seriesId = $_GET['series_id'] ?? '';
         if (!ctype_digit((string)$seriesId)) api_error('series_id inválido.', 400);
-        $res = call_sigma(sigma_url($settings, 'get_series_info', '&series_id=' . urlencode($seriesId)));
+        $res = call_sigma_failover($pdo, $settings, 'get_series_info', '&series_id=' . urlencode($seriesId));
         if ($res['error']) {
             echo json_encode(['error' => true, 'message' => 'Não foi possível carregar os episódios.']);
         } else {
@@ -1729,7 +1765,7 @@ switch ($action) {
         api_require_login();
         $streamId = $_GET['stream_id'] ?? '';
         if (!ctype_digit((string)$streamId)) api_error('stream_id inválido.', 400);
-        $res = call_sigma(sigma_url($settings, 'get_short_epg', '&stream_id=' . urlencode($streamId) . '&limit=3'));
+        $res = call_sigma_failover($pdo, $settings, 'get_short_epg', '&stream_id=' . urlencode($streamId) . '&limit=3');
         if ($res['error']) {
             echo json_encode(['success' => false, 'message' => 'Programação indisponível.']);
             break;

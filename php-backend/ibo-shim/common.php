@@ -173,6 +173,223 @@ function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
     return ['error' => false, 'body' => $body, 'url' => $finalUrl];
 }
 
+// ---- Failover AUTOMÁTICO do servidor do painel (shim) ----
+// Mesmo motor do app (config.php: panel_*), duplicado aqui porque o shim
+// roda independente (PHP 7.4, sem config.php). Os dois leem a mesma tabela
+// panel_servers, então a promoção feita por um lado vale para o outro na
+// requisição seguinte. $pdo é null no modo remote (sem banco): aí o único
+// candidato é o $settings (env) e não há promoção.
+function ibo_failover_candidates($pdo, $settings) {
+    $proxy = trim((string)($settings['panel_proxy'] ?? ''));
+    $single = [[
+        'id' => null,
+        'name' => 'Principal',
+        'url' => (string)($settings['sigma_url'] ?? ''),
+        'username' => (string)($settings['sigma_username'] ?? ''),
+        'password' => (string)($settings['sigma_password'] ?? ''),
+        'is_active' => true,
+        'panel_proxy' => $proxy,
+    ]];
+    if ($pdo === null) return $single;
+    try {
+        $has = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+        if ($has) {
+            $rows = $pdo->query("SELECT * FROM panel_servers ORDER BY is_active DESC, id ASC")->fetchAll();
+            if (!empty($rows)) {
+                $out = [];
+                foreach ($rows as $r) {
+                    $out[] = [
+                        'id' => (int)$r['id'],
+                        'name' => (string)$r['name'],
+                        'url' => (string)$r['url'],
+                        'username' => (string)($r['username'] ?? ''),
+                        'password' => (string)($r['password'] ?? ''),
+                        'is_active' => (int)$r['is_active'] === 1,
+                        'panel_proxy' => $proxy,
+                    ];
+                }
+                return $out;
+            }
+        }
+    } catch (Exception $e) {
+        error_log('ibo_failover_candidates: ' . $e->getMessage());
+    }
+    return $single;
+}
+
+function ibo_failover_build_url($cand, $path, $params) {
+    $proxy = trim((string)($cand['panel_proxy'] ?? ''));
+    $base = $proxy !== '' ? rtrim($proxy, '/') : ibo_normalize_panel_url($cand['url']);
+    $path = str_replace(
+        ['{USER}', '{PASS}'],
+        [rawurlencode($cand['username']), rawurlencode($cand['password'])],
+        (string)$path
+    );
+    $q = is_array($params) ? $params : [];
+    if (!isset($q['username']) && (strpos($path, 'player_api.php') !== false || strpos($path, 'get.php') !== false)) {
+        $q = array_merge(['username' => $cand['username'], 'password' => $cand['password']], $q);
+    }
+    if ($proxy !== '' && !isset($q['panel'])) {
+        $q['panel'] = ibo_normalize_panel_url($cand['url']);
+    }
+    $qs = http_build_query($q);
+    if ($qs === '') return $base . $path;
+    $sep = strpos($path, '?') !== false ? '&' : '?';
+    return $base . $path . $sep . $qs;
+}
+
+// Aviso no Telegram na promoção automática (mesmas credenciais das
+// settings — telegram_notify_token/chat_id do "Avisar que não funcionou").
+// Sem elas ou sem banco (modo remote): só log, sem quebrar o failover.
+function ibo_failover_notify($pdo, $failed, $promoted, $when) {
+    $token = '';
+    $chat = '';
+    if ($pdo !== null) {
+        try {
+            $row = $pdo->query("SELECT telegram_notify_token, telegram_notify_chat_id FROM settings WHERE id = 1 LIMIT 1")->fetch();
+            $token = trim((string)($row['telegram_notify_token'] ?? ''));
+            $chat = trim((string)($row['telegram_notify_chat_id'] ?? ''));
+        } catch (Exception $e) {
+            $row = false;
+        }
+    }
+    if ($token === '' || $chat === '') {
+        error_log('ibo_failover: alerta Telegram nao enviado — telegram_notify_token/chat_id nao configurados nas settings.');
+        return false;
+    }
+    $text = "⚠️ CinePlus — failover automático do servidor do painel\n"
+        . "Ativo caiu: " . $failed['name'] . " (" . $failed['url'] . ")\n"
+        . "Reserva assumiu: " . $promoted['name'] . " (" . $promoted['url'] . ")\n"
+        . "Hora: " . $when;
+    try {
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, 'https://api.telegram.org/bot' . $token . '/sendMessage');
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query(['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => 'true']));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        $resp = curl_exec($ch);
+        $http = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $dec = is_string($resp) ? json_decode($resp, true) : null;
+        $sent = $resp !== false && $http === 200 && is_array($dec) && !empty($dec['ok']);
+        if (!$sent) {
+            error_log('ibo_failover: alerta Telegram falhou (HTTP ' . $http . ($err !== '' ? ', cURL: ' . $err : '') . ') — token/chat nao registrados no log.');
+        }
+        return $sent;
+    } catch (Exception $e) {
+        error_log('ibo_failover: alerta Telegram falhou (' . $e->getMessage() . ')');
+        return false;
+    }
+}
+
+// Promove $newServer a ativo — mesmo que a troca manual: transação com
+// trava anti-corrida, limpeza do catálogo (MySQL) e da lista M3U, log e
+// alerta no Telegram. Sem $pdo (modo remote) ou sem id: nada a promover.
+function ibo_failover_promote($pdo, $newServer, $failedServer) {
+    if ($pdo === null || empty($newServer['id'])) return false;
+    $failedId = isset($failedServer['id']) ? (int)$failedServer['id'] : null;
+    try {
+        $pdo->beginTransaction();
+        $current = $pdo->query("SELECT id FROM panel_servers WHERE is_active = 1 LIMIT 1 FOR UPDATE")->fetch();
+        $currentId = $current ? (int)$current['id'] : null;
+        if ($currentId !== $failedId) {
+            $pdo->rollBack();
+            return false; // outra requisição já promoveu outro servidor
+        }
+        $pdo->exec("UPDATE panel_servers SET is_active = 0");
+        $stmt = $pdo->prepare("UPDATE panel_servers SET is_active = 1 WHERE id = ?");
+        $stmt->execute([(int)$newServer['id']]);
+        $pdo->commit();
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('ibo_failover_promote: ' . $e->getMessage());
+        return false;
+    }
+    try {
+        $pdo->exec("DELETE FROM catalog_items");
+        $pdo->exec("DELETE FROM catalog_meta");
+    } catch (Exception $e) {
+        error_log('ibo_failover_promote (catalogo): ' . $e->getMessage());
+    }
+    $cacheFile = defined('IBO_M3U_CACHE_FILE') ? IBO_M3U_CACHE_FILE : __DIR__ . '/../cache/m3u-plus.txt';
+    @unlink($cacheFile);
+    $now = date('d/m/Y H:i:s');
+    error_log('ibo_failover: servidor ativo "' . $failedServer['name'] . '" (' . $failedServer['url'] . ') caiu; reserva "' . $newServer['name'] . '" (' . $newServer['url'] . ') assumiu em ' . $now . '.');
+    ibo_failover_notify($pdo, $failedServer, $newServer, $now);
+    return true;
+}
+
+// GET no painel com failover automático (mesmo formato de retorno do
+// ibo_upstream_get, mais 'server' com o candidato que respondeu).
+// $expect: 'json' | 'm3u' | 'any' | 'playlist'.
+// 'playlist': o painel devolveu o VÍDEO em vez da playlist (too_big) —
+// não é falha: devolve na hora para o chamador repassar como vídeo.
+// Nos demais, too_big conta como falha e tenta o próximo servidor.
+function ibo_upstream_get_failover($pdo, $settings, $path, $params, $timeout, $maxBytes, $expect = 'json') {
+    $candidates = ibo_failover_candidates($pdo, $settings);
+    $activeId = null;
+    foreach ($candidates as $c) {
+        if (!empty($c['is_active'])) { $activeId = $c['id']; break; }
+    }
+    $lastError = 'Nenhum servidor do painel respondeu.';
+    foreach ($candidates as $cand) {
+        $url = ibo_failover_build_url($cand, $path, $params);
+        $res = ibo_upstream_get($url, $timeout, $maxBytes);
+        if (!empty($res['too_big'])) {
+            if ($expect === 'playlist') {
+                if ($cand['id'] !== null && ($activeId === null || (int)$cand['id'] !== (int)$activeId)) {
+                    $failed = ['id' => $activeId, 'name' => 'nenhum ativo', 'url' => ''];
+                    if ($activeId !== null) {
+                        foreach ($candidates as $c) {
+                            if ((int)$c['id'] === (int)$activeId) { $failed = $c; break; }
+                        }
+                    }
+                    ibo_failover_promote($pdo, $cand, $failed);
+                }
+                $res['error'] = false;
+                $res['url'] = $url; // URL do candidato (o ibo_upstream_get não devolve effective URL no too_big)
+                $res['server'] = $cand;
+                return $res;
+            }
+            $lastError = 'Servidor "' . $cand['name'] . '" (' . $cand['url'] . ') falhou: resposta > teto (' . (int)($maxBytes / 1048576) . ' MB)';
+            error_log('ibo_failover: tentativa em "' . $cand['name'] . '" (' . $cand['url'] . ') falhou (resposta > teto).');
+            continue;
+        }
+        if ($res['error']) {
+            $why = !empty($res['curl_error']) ? $res['curl_error'] : ('HTTP ' . (int)($res['code'] ?? 0));
+            $lastError = 'Servidor "' . $cand['name'] . '" (' . $cand['url'] . ') falhou: ' . $why;
+            error_log('ibo_failover: tentativa em "' . $cand['name'] . '" (' . $cand['url'] . ') falhou (' . $why . ').');
+            continue;
+        }
+        $body = (string)($res['body'] ?? '');
+        $ok = true;
+        $why = '';
+        if (trim($body) === '') { $ok = false; $why = 'resposta vazia'; }
+        elseif ($expect === 'json' && json_decode($body, true) === null) { $ok = false; $why = 'JSON invalido'; }
+        elseif ($expect === 'm3u' && substr(ltrim($body), 0, 7) !== '#EXTM3U') { $ok = false; $why = 'nao e M3U'; }
+        if (!$ok) {
+            $lastError = 'Servidor "' . $cand['name'] . '" (' . $cand['url'] . ') falhou: ' . $why;
+            error_log('ibo_failover: tentativa em "' . $cand['name'] . '" (' . $cand['url'] . ') falhou (' . $why . ').');
+            continue;
+        }
+        if ($cand['id'] !== null && ($activeId === null || (int)$cand['id'] !== (int)$activeId)) {
+            $failed = ['id' => $activeId, 'name' => 'nenhum ativo', 'url' => ''];
+            if ($activeId !== null) {
+                foreach ($candidates as $c) {
+                    if ((int)$c['id'] === (int)$activeId) { $failed = $c; break; }
+                }
+            }
+            ibo_failover_promote($pdo, $cand, $failed);
+        }
+        $res['server'] = $cand;
+        return $res;
+    }
+    return ['error' => true, 'code' => 0, 'curl_error' => $lastError, 'message' => $lastError, 'server' => null];
+}
+
 // ---- lista M3U: reescrita + cache em arquivo ----
 // A lista completa (~15 MB) leva 30-60 s para o painel gerar, e nenhum
 // pedido HTTP através do /app/php/* sobrevive mais que ~30 s (o proxy na

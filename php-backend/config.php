@@ -536,6 +536,238 @@ function panel_base_url($settings) {
     return normalize_panel_url($settings['sigma_url'] ?? '');
 }
 
+// ---- Failover AUTOMÁTICO do servidor do painel ----
+// Quando o servidor ativo cai, o sistema troca SOZINHO para o reserva,
+// sem ninguém clicar em nada. Funciona por tentativa: cada chamada ao
+// painel tenta os servidores da tabela panel_servers na ordem (ativo
+// primeiro, depois os demais na ordem de cadastro); o primeiro que
+// responder HTTP 200 com corpo válido vence — e, se não for o ativo
+// atual, ele é PROMOVIDO a ativo (is_active=1) na hora, com limpeza do
+// cache do catálogo + da lista M3U e aviso no Telegram do dono.
+// Com 1 servidor só (o caso de hoje), o comportamento é o de antes: tenta
+// ele e, se falhar, falha como antes. Sem a tabela ou sem linhas, o
+// settings id=1 é o único candidato (fallback exato de hoje).
+// O shim (ibo-shim/common.php) tem o mesmo motor (ibo_*), porque ele roda
+// independente deste app; os dois leem a mesma tabela panel_servers, então
+// a promoção feita por um lado vale para o outro na requisição seguinte.
+
+// Lista os servidores candidatos, ativo primeiro, depois os demais na
+// ordem de cadastro. Cada item: id, name, url, username, password,
+// is_active, panel_proxy (o proxy é global, vem do settings id=1).
+function panel_failover_candidates($pdo) {
+    $fallback = null;
+    try {
+        $row = $pdo->query("SELECT * FROM settings WHERE id = 1 LIMIT 1")->fetch();
+        if ($row) $fallback = $row;
+    } catch (Throwable $e) {
+        // sem settings: os candidatos ficam vazios e a chamada falha
+    }
+    $proxy = trim((string)($fallback['panel_proxy'] ?? ''));
+    try {
+        $has = $pdo->query("SHOW TABLES LIKE 'panel_servers'")->fetch();
+        if ($has) {
+            $rows = $pdo->query("SELECT * FROM panel_servers ORDER BY is_active DESC, id ASC")->fetchAll();
+            if (!empty($rows)) {
+                $out = [];
+                foreach ($rows as $r) {
+                    $out[] = [
+                        'id' => (int)$r['id'],
+                        'name' => (string)$r['name'],
+                        'url' => (string)$r['url'],
+                        'username' => (string)($r['username'] ?? ''),
+                        'password' => (string)($r['password'] ?? ''),
+                        'is_active' => (int)$r['is_active'] === 1,
+                        'panel_proxy' => $proxy,
+                    ];
+                }
+                return $out;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('panel_failover_candidates: ' . $e->getMessage());
+    }
+    // Sem tabela ou sem linhas: o settings id=1 é o único candidato.
+    // (O default 'http://seuservidor.com:8080' é o mesmo do get_settings
+    // quando não há linha id=1 — nunca acontece na prática.)
+    return [[
+        'id' => null,
+        'name' => 'Principal',
+        'url' => (string)($fallback['sigma_url'] ?? 'http://seuservidor.com:8080'),
+        'username' => (string)($fallback['sigma_username'] ?? ''),
+        'password' => (string)($fallback['sigma_password'] ?? ''),
+        'is_active' => true,
+        'panel_proxy' => $proxy,
+    ]];
+}
+
+// Monta a URL da chamada para UM candidato.
+// $path: '/player_api.php', '/get.php' ou o caminho do stream
+// ('/movie/{USER}/{PASS}/123.mp4' — {USER}/{PASS} viram as credenciais
+// DO SERVIDOR candidato). $params: query (ex.: ['action' => 'get_series']).
+// player_api.php / get.php recebem username/password do candidato na query;
+// com proxy, o parâmetro panel= diz ao proxy QUAL painel usar.
+function panel_failover_build_url($cand, $path, $params) {
+    $proxy = trim((string)($cand['panel_proxy'] ?? ''));
+    $base = $proxy !== '' ? rtrim($proxy, '/') : normalize_panel_url($cand['url']);
+    $path = str_replace(
+        ['{USER}', '{PASS}'],
+        [rawurlencode($cand['username']), rawurlencode($cand['password'])],
+        (string)$path
+    );
+    $q = is_array($params) ? $params : [];
+    if (!isset($q['username']) && (strpos($path, 'player_api.php') !== false || strpos($path, 'get.php') !== false)) {
+        $q = array_merge(['username' => $cand['username'], 'password' => $cand['password']], $q);
+    }
+    if ($proxy !== '' && !isset($q['panel'])) {
+        $q['panel'] = normalize_panel_url($cand['url']);
+    }
+    $qs = http_build_query($q);
+    if ($qs === '') return $base . $path;
+    $sep = strpos($path, '?') !== false ? '&' : '?';
+    return $base . $path . $sep . $qs;
+}
+
+// Aviso no Telegram quando há promoção automática. Usa as credenciais que
+// já existem nas settings (telegram_notify_token / telegram_notify_chat_id
+// — as mesmas do botão "Avisar que não funcionou"). Sem elas, NÃO quebra
+// o failover: só registra no error_log. Nunca joga exceção e nunca registra
+// o token no log (só o código HTTP / erro cURL, como o report_broken).
+function panel_failover_notify($pdo, $failed, $promoted, $when) {
+    try {
+        $row = $pdo->query("SELECT telegram_notify_token, telegram_notify_chat_id FROM settings WHERE id = 1 LIMIT 1")->fetch();
+    } catch (Throwable $e) {
+        $row = false;
+    }
+    $token = trim((string)($row['telegram_notify_token'] ?? ''));
+    $chat = trim((string)($row['telegram_notify_chat_id'] ?? ''));
+    if ($token === '' || $chat === '') {
+        error_log('panel_failover: alerta Telegram nao enviado — telegram_notify_token/chat_id nao configurados nas settings.');
+        return false;
+    }
+    $text = "⚠️ CinePlus — failover automático do servidor do painel\n"
+        . "Ativo caiu: " . $failed['name'] . " (" . $failed['url'] . ")\n"
+        . "Reserva assumiu: " . $promoted['name'] . " (" . $promoted['url'] . ")\n"
+        . "Hora: " . $when;
+    try {
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, 'https://api.telegram.org/bot' . $token . '/sendMessage');
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query(['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => 'true']));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        $resp = curl_exec($ch);
+        $http = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $dec = is_string($resp) ? json_decode($resp, true) : null;
+        $sent = $resp !== false && $http === 200 && is_array($dec) && !empty($dec['ok']);
+        if (!$sent) {
+            error_log('panel_failover: alerta Telegram falhou (HTTP ' . $http . ($err !== '' ? ', cURL: ' . $err : '') . ') — token/chat nao registrados no log.');
+        }
+        return $sent;
+    } catch (Throwable $e) {
+        error_log('panel_failover: alerta Telegram falhou (' . $e->getMessage() . ')');
+        return false;
+    }
+}
+
+// Promove $newServer a ativo (is_active=1) e invalida os caches — o mesmo
+// que a troca manual (admin_servers_activate) faz. Trava anti-corrida:
+// se outra requisição já promoveu outro servidor desde a leitura, não faz
+// nada (nem manda outro alerta). Devolve true só quando promoveu.
+// $failedServer: o servidor que caiu (name/url, para o log e o alerta).
+function panel_failover_promote($pdo, $newServer, $failedServer) {
+    if (empty($newServer['id'])) return false; // fallback settings: nada a promover
+    $failedId = isset($failedServer['id']) ? (int)$failedServer['id'] : null;
+    try {
+        $pdo->beginTransaction();
+        $current = $pdo->query("SELECT id FROM panel_servers WHERE is_active = 1 LIMIT 1 FOR UPDATE")->fetch();
+        $currentId = $current ? (int)$current['id'] : null;
+        if ($currentId !== $failedId) {
+            // O ativo mudou desde a leitura (outra requisição já promoveu).
+            $pdo->rollBack();
+            return false;
+        }
+        $pdo->exec("UPDATE panel_servers SET is_active = 0");
+        $stmt = $pdo->prepare("UPDATE panel_servers SET is_active = 1 WHERE id = ?");
+        $stmt->execute([(int)$newServer['id']]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('panel_failover_promote: ' . $e->getMessage());
+        return false;
+    }
+    // Mesmo que a troca manual: catálogo em cache (arquivo + MySQL) e lista
+    // M3U do shim são invalidados — o próximo acesso busca no painel novo.
+    clear_catalog_cache();
+    @unlink(__DIR__ . '/cache/m3u-plus.txt');
+    $now = date('d/m/Y H:i:s');
+    error_log('panel_failover: servidor ativo "' . $failedServer['name'] . '" (' . $failedServer['url'] . ') caiu; reserva "' . $newServer['name'] . '" (' . $newServer['url'] . ') assumiu em ' . $now . '.');
+    panel_failover_notify($pdo, $failedServer, $newServer, $now);
+    return true;
+}
+
+// Chamada ao painel com failover automático.
+// $path / $params: ver panel_failover_build_url(). $timeoutSegs: timeout
+// total por tentativa (o de conexão é 10 s, igual ao call_sigma).
+// $expect: 'json' (o corpo tem que ser JSON válido), 'm3u' (tem que começar
+// com #EXTM3U) ou 'any' (só precisa ser não-vazio, p/ playlists/streams).
+// FALHA (tenta o próximo): erro de curl, timeout, HTTP != 200, corpo vazio
+// ou corpo inválido para o $expect. SUCESSO: HTTP 200 + corpo válido.
+// No primeiro sucesso, se quem respondeu NÃO é o ativo atual, promove ele.
+// Devolve ['error'=>false,'code'=>200,'body'=>...,'url'=>...,'server'=>cand]
+// ou ['error'=>true,'message'=>...,'server'=>null].
+function panel_request_with_failover($pdo, $path, $params = [], $timeoutSegs = 30, $expect = 'json') {
+    $candidates = panel_failover_candidates($pdo);
+    $activeId = null;
+    foreach ($candidates as $c) {
+        if (!empty($c['is_active'])) { $activeId = $c['id']; break; }
+    }
+    $lastError = 'Nenhum servidor do painel respondeu.';
+    foreach ($candidates as $cand) {
+        $url = panel_failover_build_url($cand, $path, $params);
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'CinePlus-WebPlayer/1.0');
+        curl_setopt($ch, CURLOPT_TIMEOUT, (int)$timeoutSegs);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+        $body = curl_exec($ch);
+        $err = curl_error($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $finalUrl = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+        curl_close($ch);
+        $ok = false;
+        $why = '';
+        if ($body === false || $err !== '') { $why = $err !== '' ? $err : 'falha de conexao'; }
+        elseif ($code !== 200) { $why = 'HTTP ' . $code; }
+        elseif (trim((string)$body) === '') { $why = 'resposta vazia'; }
+        elseif ($expect === 'json' && json_decode((string)$body, true) === null) { $why = 'JSON invalido'; }
+        elseif ($expect === 'm3u' && substr(ltrim((string)$body), 0, 7) !== '#EXTM3U') { $why = 'nao e M3U'; }
+        else { $ok = true; }
+        if (!$ok) {
+            $lastError = 'Servidor "' . $cand['name'] . '" (' . $cand['url'] . ') falhou: ' . $why;
+            error_log('panel_failover: tentativa em "' . $cand['name'] . '" (' . $cand['url'] . ') falhou (' . $why . ').');
+            continue;
+        }
+        // Sucesso: se quem respondeu não é o ativo atual, promove ele.
+        if ($cand['id'] !== null && ($activeId === null || (int)$cand['id'] !== (int)$activeId)) {
+            $failed = ['id' => $activeId, 'name' => 'nenhum ativo', 'url' => ''];
+            if ($activeId !== null) {
+                foreach ($candidates as $c) {
+                    if ((int)$c['id'] === (int)$activeId) { $failed = $c; break; }
+                }
+            }
+            panel_failover_promote($pdo, $cand, $failed);
+        }
+        return ['error' => false, 'code' => $code, 'body' => $body, 'url' => ($finalUrl !== '' ? $finalUrl : $url), 'server' => $cand];
+    }
+    return ['error' => true, 'message' => $lastError, 'server' => null];
+}
+
 // ---- URLs de stream opacas (esconder o fornecedor nas playlists) ----
 // Mesmo mecanismo do shim (ibo-shim/common.php): com a chave IBO_M3U_KEY
 // configurada (env do serviço PHP, qualquer string longa), URLs de stream

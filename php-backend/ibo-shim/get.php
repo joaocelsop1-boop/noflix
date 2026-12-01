@@ -60,15 +60,11 @@ if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || 
 
 $type = ($_GET['type'] ?? 'm3u_plus') === 'm3u' ? 'm3u' : 'm3u_plus';
 $output = $_GET['output'] ?? 'ts';
-$upstream = ibo_panel_base_url($settings)
-    . '/get.php?username=' . urlencode($settings['sigma_username'])
-    . '&password=' . urlencode($settings['sigma_password'])
-    . '&type=' . $type . '&output=' . urlencode($output);
-if (!empty($settings['panel_proxy'])) {
-    $upstream .= '&panel=' . urlencode(ibo_normalize_panel_url($settings['sigma_url'] ?? ''));
-}
-
-$res = ibo_upstream_get($upstream, 60, 256 * 1024 * 1024); // A lista do painel passa de 64 MB (medido 30/11: o download foi cortado no teto de 64 MB com HTTP 200). get.php devolve lista em texto, nunca video, entao o teto alto e seguro.
+// Failover automático: se o ativo cair, o reserva responde e vira o ativo
+// (ver ibo_upstream_get_failover em common.php). No modo remote não há
+// banco: o único candidato é o $settings (env), sem promoção.
+$failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
+$res = ibo_upstream_get_failover($failoverPdo, $settings, '/get.php', ['type' => $type, 'output' => $output], 60, 256 * 1024 * 1024, 'm3u'); // A lista do painel passa de 64 MB (medido 30/11: o download foi cortado no teto de 64 MB com HTTP 200). get.php devolve lista em texto, nunca video, entao o teto alto e seguro.
 if ($res['error']) {
     // Deixa o motivo no arquivo de status (mesmo que o cron usa), para
     // diagnosticar sem abrir o terminal do container.
@@ -85,6 +81,12 @@ if ($res['error']) {
 
 $panelHost = parse_url(ibo_panel_base_url($settings), PHP_URL_HOST);
 $realHost = parse_url(ibo_normalize_panel_url($settings['sigma_url'] ?? ''), PHP_URL_HOST);
+// Se o failover promoveu outro servidor, a lista veio dele: a reescrita
+// tem que usar o host NOVO, senão as URLs do reserva não seriam reescritas.
+if (!$res['error'] && !empty($res['server']['url'])) {
+    $srvHost = parse_url(ibo_normalize_panel_url($res['server']['url']), PHP_URL_HOST);
+    if (is_string($srvHost) && $srvHost !== '') { $panelHost = $srvHost; $realHost = $srvHost; }
+}
 
 header('Content-Type: application/x-mpegurl; charset=utf-8');
 header('Cache-Control: no-cache');

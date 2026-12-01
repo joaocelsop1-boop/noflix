@@ -55,9 +55,12 @@ ensure_catalog_schema($pdo);
 $syncStart = date('Y-m-d H:i:s');
 $startedAt = microtime(true);
 
-/** Busca uma lista AO VIVO no painel (sem cache em arquivo). */
-function sync_fetch_list($settings, $action) {
-    $res = call_sigma(sigma_url($settings, $action, ''), 120);
+/** Busca uma lista AO VIVO no painel (sem cache em arquivo). Com failover:
+ * se o ativo cair, o reserva responde e vira o ativo — o cron é quem
+ * detecta a queda de madrugada, quando ninguém está navegando. */
+function sync_fetch_list(&$settings, $action) {
+    global $pdo;
+    $res = call_sigma_failover($pdo, $settings, $action, '', 120);
     if ($res['error'] || empty($res['data']) || !is_array($res['data'])) {
         error_log('cron-sync-catalog: ' . $action . ' falhou (' . ($res['message'] ?? 'resposta vazia') . ') — snapshot antigo mantido.');
         return null;
