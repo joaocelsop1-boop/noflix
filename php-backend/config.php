@@ -284,43 +284,94 @@ function revoke_session_token($pdo, $userId, $token) {
 }
 
 // Gera um token novo, registra como sessão do usuário e devolve. Chamado
-// no login. Se as sessões DO SITE já estão no limite do plano, apaga a(s)
-// mais antiga(s) (last_seen_at) até caber a nova — para limite 1 o
-// comportamento é idêntico ao antigo: a nova sessão expulsa a antiga.
-// As linhas de aparelho do shim (device_label 'apk:...') NUNCA entram
-// na conta nem são apagadas aqui (ver mint_session_token): elas pertencem
-// à trava de telas do aplicativo/TV e o login do site não pode
-// destruí-las.
+// no login. Devolve false quando o login é BLOQUEADO pela trava de telas
+// (as telas do plano estão ocupadas por aplicativo — ver abaixo); quem
+// chama tem que tratar o false e recusar o login.
+// TRAVA UNIFICADA (01/12): o limite do plano vale para site + aplicativo
+// JUNTOS — conta TODAS as sessões ativas. Se as telas estão cheias e há
+// uma sessão DO SITE ativa, o login novo expulsa a mais antiga DO SITE
+// (sessão única do site mantida); se as telas estão ocupadas só por
+// aplicativo, BLOQUEIA (devolve false) sem expulsar ninguém.
+// As linhas de aparelho do shim (device_label 'apk:...') NUNCA são
+// apagadas aqui: elas pertencem à trava de telas do aplicativo/TV.
 function mint_session_token($pdo, $userId, $deviceLabel = null) {
     $token = bin2hex(random_bytes(32));
     try {
         ensure_sessions_schema($pdo);
         $limit = user_screens_limit($pdo, $userId);
-        // Conta e expulsa SÓ as sessões DO SITE (device_label NULL ou sem
-        // o prefixo 'apk:'). As linhas de aparelho do shim
-        // (device_label 'apk:...') NUNCA entram na conta e NUNCA são
-        // apagadas aqui — elas pertencem à trava de telas do
-        // aplicativo/TV. BUG 01/12: o login do site contava TODAS as
-        // linhas e apagava as mais antigas sem filtrar — o site logando
-        // depois dos apps apagava as sessões de aparelho e o banco só
-        // ficava com a linha do site (device_label NULL), então a trava
-        // nunca via mais de 1 sessão e nada bloqueava. O comportamento
-        // de sessão única do site é mantido: um login novo no site
-        // continua expulsando a sessão antiga DO SITE.
-        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%')");
-        $countStmt->execute([intval($userId)]);
-        $count = (int)$countStmt->fetchColumn();
-        if ($count >= $limit) {
-            $excess = $count - $limit + 1;
-            $oldStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%') ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
-            $oldStmt->execute([intval($userId)]);
-            $oldRows = $oldStmt->fetchAll();
-            foreach ($oldRows as $oldRow) {
-                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$oldRow['id']]);
+        // Admin passa direto (mesma regra do shim): a trava de telas não
+        // bloqueia o administrador — ele precisa entrar para testar e
+        // administrar mesmo com telas ocupadas.
+        $isAdmin = false;
+        try {
+            $roleStmt = $pdo->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
+            $roleStmt->execute([intval($userId)]);
+            $isAdmin = (($roleStmt->fetchColumn() ?: '') === 'admin');
+        } catch (Throwable $e) {
+            $isAdmin = false;
+        }
+        // TRAVA DE TELAS UNIFICADA (01/12): o limite do plano vale para
+        // site + aplicativo JUNTOS. Conta TODAS as sessões ativas
+        // (last_seen_at nos últimos 30 min — mesmo TTL do shim,
+        // IBO_DEVICE_SESSION_TTL_MIN). Antes, aqui só contava as
+        // sessões DO SITE: com os apps logados primeiro (linhas
+        // 'apk:') e 0 linhas de site, o site achava que tinha tela
+        // livre e entrava — os 3 ficavam assistindo ao mesmo tempo.
+        // Se as telas estão cheias, tenta liberar uma expulsando a
+        // sessão DO SITE mais antiga (o comportamento de sessão única
+        // do site é mantido: um login novo no site continua expulsando
+        // a sessão antiga DO SITE). Linhas de aparelho ('apk:...')
+        // NUNCA são apagadas aqui — se as telas estão ocupadas só por
+        // aplicativo, o login do site é BLOQUEADO (devolve false) e
+        // não expulsa o aparelho.
+        $ttlMin = 30; // mesmo TTL do shim (IBO_DEVICE_SESSION_TTL_MIN)
+        if ($isAdmin) {
+            // Admin: comportamento antigo — conta e expulsa SÓ as
+            // sessões do site, nunca bloqueia.
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%')");
+            $countStmt->execute([intval($userId)]);
+            $count = (int)$countStmt->fetchColumn();
+            if ($count >= $limit) {
+                $excess = $count - $limit + 1;
+                $oldStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%') ORDER BY last_seen_at ASC, id ASC LIMIT " . intval($excess));
+                $oldStmt->execute([intval($userId)]);
+                foreach ($oldStmt->fetchAll() as $oldRow) {
+                    $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$oldRow['id']]);
+                    // tudo55: a sessão expulsa leva junto o seu token
+                    // lembrar-de-mim — sem isso o aparelho antigo restauraria
+                    // sozinho a sessão que o novo login acabou de encerrar.
+                    revoke_remember_tokens_for_session($pdo, (string)$oldRow['token']);
+                }
+            }
+        } else {
+            $activeStmt = $pdo->prepare("SELECT id, token, device_label FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttlMin . " MINUTE) ORDER BY last_seen_at ASC, id ASC");
+            $activeStmt->execute([intval($userId)]);
+            $active = $activeStmt->fetchAll();
+            if (count($active) >= $limit) {
+                $siteRow = null;
+                foreach ($active as $row) {
+                    $dl = (string)($row['device_label'] ?? '');
+                    if ($dl === '' || strpos($dl, 'apk:') !== 0) { $siteRow = $row; break; }
+                }
+                if ($siteRow === null) {
+                    error_log('mint_session_token: login BLOQUEADO user_id=' . intval($userId) . ' ativas=' . count($active) . ' limite=' . $limit . ' (telas ocupadas por aplicativo).');
+                    return false;
+                }
+                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$siteRow['id']]);
                 // tudo55: a sessão expulsa leva junto o seu token
                 // lembrar-de-mim — sem isso o aparelho antigo restauraria
                 // sozinho a sessão que o novo login acabou de encerrar.
-                revoke_remember_tokens_for_session($pdo, (string)$oldRow['token']);
+                revoke_remember_tokens_for_session($pdo, (string)$siteRow['token']);
+            }
+            // Limpeza: apaga as sessões DO SITE vencidas (paradas há mais
+            // de 30 min) para manter a sessão única do site — senão uma
+            // sessão velha poderia reviver pelo lembrar-de-mim depois.
+            // Linhas de aparelho ('apk:...') NUNCA são tocadas aqui.
+            $staleStmt = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%') AND last_seen_at < (NOW() - INTERVAL " . $ttlMin . " MINUTE)");
+            $staleStmt->execute([intval($userId)]);
+            foreach ($staleStmt->fetchAll() as $staleRow) {
+                $pdo->prepare("DELETE FROM user_sessions WHERE id = ?")->execute([(int)$staleRow['id']]);
+                revoke_remember_tokens_for_session($pdo, (string)$staleRow['token']);
             }
         }
         $pdo->prepare("INSERT INTO user_sessions (user_id, token, device_label) VALUES (?, ?, ?)")->execute([intval($userId), $token, $deviceLabel]);
@@ -881,7 +932,14 @@ function current_user($pdo) {
     if ($dbToken === '') {
         // Conta criada antes do tudo20 (sem token): emite um token para
         // esta sessão e segue — o próximo login em outro aparelho a invalida.
-        $_SESSION['session_token'] = mint_session_token($pdo, (int)$user['id']);
+        // Trava de telas (01/12): se o mint bloquear (telas ocupadas por
+        // aplicativo), trata como sessão inválida.
+        $newTok = mint_session_token($pdo, (int)$user['id']);
+        if ($newTok === false) {
+            $GLOBALS['session_token_mismatch'] = true;
+            return null;
+        }
+        $_SESSION['session_token'] = $newTok;
         return $user;
     }
     try {
@@ -894,14 +952,14 @@ function current_user($pdo) {
         // Migração graciosa: sessão legada (token bate com a coluna
         // users.session_token, sem linha em user_sessions — quem estava
         // logado antes do deploy). Auto-registra sem derrubar ninguém,
-        // se ainda couber no limite do plano. Conta SÓ as sessões do
-        // site (mesma regra do mint_session_token): as linhas de
-        // aparelho do shim ('apk:...') não contam aqui — senão uma
-        // sessão de TV ativa impediria o site de restaurar a própria
-        // sessão legada.
+        // se ainda couber no limite do plano. Conta TODAS as sessões
+        // ativas (site + aplicativo, mesmos 30 min do mint_session_token
+        // e do shim): se as telas estão ocupadas (por exemplo, por uma
+        // TV ativa), a sessão legada NÃO é restaurada — o usuário cai
+        // no login, que decide (bloqueia ou expulsa) pela regra unificada.
         if (hash_equals($dbToken, $sessToken)) {
             $limit = user_screens_limit($pdo, (int)$user['id']);
-            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND (device_label IS NULL OR device_label NOT LIKE 'apk:%')");
+            $cStmt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL 30 MINUTE)");
             $cStmt->execute([(int)$user['id']]);
             if ((int)$cStmt->fetchColumn() < $limit) {
                 $pdo->prepare("INSERT INTO user_sessions (user_id, token) VALUES (?, ?)")->execute([(int)$user['id'], $sessToken]);

@@ -134,21 +134,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['user_role'] = $u['role'];
             // Sessão única (tudo20): este login invalida qualquer sessão
             // antiga da mesma conta (outro aparelho).
-            $_SESSION['session_token'] = mint_session_token($pdo, (int)$u['id']);
-            // tudo55: login persistente — emite o token lembrar-de-mim
-            // (cookie de 30 dias) para esta sessão.
-            mint_remember_token($pdo, (int)$u['id'], $_SESSION['session_token']);
-            unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
-            if ($u['role'] === 'admin') {
-                header('Location: admin.php');
+            // Trava de telas (01/12): se as telas estão ocupadas por
+            // aplicativo, o login é BLOQUEADO (mint devolve false) — não
+            // expulsa o aparelho e não conta como falha de senha.
+            $newToken = mint_session_token($pdo, (int)$u['id']);
+            if ($newToken === false) {
+                unset($_SESSION['user_id'], $_SESSION['user_name'], $_SESSION['user_email'], $_SESSION['user_role'], $_SESSION['session_token']);
+                $erro = 'Este e-mail já está em uso em outro aparelho. Feche o outro aparelho e tente de novo.';
             } else {
-                header('Location: profiles.php');
+                $_SESSION['session_token'] = $newToken;
+                // tudo55: login persistente — emite o token lembrar-de-mim
+                // (cookie de 30 dias) para esta sessão.
+                mint_remember_token($pdo, (int)$u['id'], $_SESSION['session_token']);
+                unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
+                if ($u['role'] === 'admin') {
+                    header('Location: admin.php');
+                } else {
+                    header('Location: profiles.php');
+                }
+                exit;
             }
-            exit;
+        } else {
+            // tudo22: a 5ª falha já trava — mostra o bloqueio nela, não só na 6ª.
+            $justLocked = login_throttle_fail($pdo, $email);
+            $erro = $justLocked !== '' ? $justLocked : 'E-mail ou senha incorretos.';
         }
-        // tudo22: a 5ª falha já trava — mostra o bloqueio nela, não só na 6ª.
-        $justLocked = login_throttle_fail($pdo, $email);
-        $erro = $justLocked !== '' ? $justLocked : 'E-mail ou senha incorretos.';
         }
     }
 
@@ -189,7 +199,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['user_name'] = $name;
                 $_SESSION['user_email'] = $email;
                 $_SESSION['user_role'] = 'client';
-                $_SESSION['session_token'] = mint_session_token($pdo, $newId);
+                $newToken = mint_session_token($pdo, $newId);
+                // Cadastro novo: não há sessões, o mint não bloqueia — a
+                // guarda é só defensiva.
+                $_SESSION['session_token'] = ($newToken === false) ? '' : $newToken;
                 // tudo55: login persistente — emite o token lembrar-de-mim
                 // (cookie de 30 dias) para esta sessão.
                 mint_remember_token($pdo, $newId, $_SESSION['session_token']);

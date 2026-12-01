@@ -2054,15 +2054,24 @@ switch ($action) {
             $_SESSION['user_role'] = $loginUser['role'];
             // Sessão única (tudo20): este login invalida qualquer sessão
             // antiga da mesma conta (outro aparelho).
-            $_SESSION['session_token'] = mint_session_token($pdo, (int)$loginUser['id']);
-            // tudo55: login persistente — emite o token lembrar-de-mim
-            // (cookie de 30 dias) para esta sessão.
-            mint_remember_token($pdo, (int)$loginUser['id'], $_SESSION['session_token']);
-            unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
-            $loginPayload = api_public_user($pdo, $loginUser);
-            $loginCanWatch = user_can_watch($loginUser);
-            session_write_close();
-            echo json_encode(['ok' => true, 'user' => $loginPayload, 'canWatch' => $loginCanWatch]);
+            // Trava de telas (01/12): se as telas estão ocupadas por
+            // aplicativo, o login é BLOQUEADO (mint devolve false).
+            $newToken = mint_session_token($pdo, (int)$loginUser['id']);
+            if ($newToken === false) {
+                unset($_SESSION['user_id'], $_SESSION['user_name'], $_SESSION['user_email'], $_SESSION['user_role'], $_SESSION['session_token']);
+                session_write_close();
+                api_auth_error('Este e-mail já está em uso em outro aparelho. Feche o outro aparelho e tente de novo.', 403);
+            } else {
+                $_SESSION['session_token'] = $newToken;
+                // tudo55: login persistente — emite o token lembrar-de-mim
+                // (cookie de 30 dias) para esta sessão.
+                mint_remember_token($pdo, (int)$loginUser['id'], $_SESSION['session_token']);
+                unset($_SESSION['profile_id'], $_SESSION['profile_name'], $_SESSION['profile_kids'], $_SESSION['adult_ok']);
+                $loginPayload = api_public_user($pdo, $loginUser);
+                $loginCanWatch = user_can_watch($loginUser);
+                session_write_close();
+                echo json_encode(['ok' => true, 'user' => $loginPayload, 'canWatch' => $loginCanWatch]);
+            }
         } else {
             // tudo22: a 5ª falha já trava — devolve a mensagem de bloqueio
             // nela, não só na 6ª tentativa.
@@ -2171,7 +2180,10 @@ switch ($action) {
         $_SESSION['user_name'] = $regName;
         $_SESSION['user_email'] = $regEmail;
         $_SESSION['user_role'] = 'client';
-        $_SESSION['session_token'] = mint_session_token($pdo, (int)$newId);
+        $newToken = mint_session_token($pdo, (int)$newId);
+        // Cadastro novo: não há sessões, o mint não bloqueia — a guarda
+        // é só defensiva.
+        $_SESSION['session_token'] = ($newToken === false) ? '' : $newToken;
         // tudo55: login persistente — emite o token lembrar-de-mim
         // (cookie de 30 dias) para esta sessão.
         mint_remember_token($pdo, (int)$newId, $_SESSION['session_token']);
