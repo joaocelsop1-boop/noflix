@@ -49,7 +49,7 @@ arquivo, log ou resposta — ele é entregue ao dono para colar nas envs.
 ## Pool de linhas Xtream (`ibo_lines`)
 
 Uma linha = um login Xtream do painel do fornecedor
-(`http://nslistam3u6olwz.xyz`, renovado em 29/11). Cada cliente (cada MAC)
+(renovado em 29/11). Cada cliente (cada MAC)
 consome UMA linha — a linha do app web (sigma) **não** pode ser usada aqui
 (ela já serve o site; dividir a linha derruba quem está assistindo).
 
@@ -59,7 +59,7 @@ phpMyAdmin/adminer que ele usar):
 
 ```sql
 INSERT INTO ibo_lines (server_url, username, password)
-VALUES ('http://nslistam3u6olwz.xyz', 'USUARIO_DA_LINHA', 'SENHA_DA_LINHA');
+VALUES ('<URL-DO-PAINEL-DO-FORNECEDOR>', 'USUARIO_DA_LINHA', 'SENHA_DA_LINHA');
 ```
 
 - `server_url` pode ser `''` (vazio) — aí a ponte usa o `sigma_url` das

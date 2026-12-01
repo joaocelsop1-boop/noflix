@@ -185,26 +185,84 @@ function ibo_upstream_get($url, $timeout = 25, $maxBytes = 2097152) {
 define('IBO_M3U_CACHE_FILE', __DIR__ . '/../cache/m3u-plus.txt');
 define('IBO_M3U_CACHE_TTL', 3600); // 1 h; servido mesmo vencido enquanto o refresh roda
 
+// ---- URLs de stream opacas (esconder o fornecedor na M3U) ----
+// A M3U do painel traz URLs diretas dos servidores de stream (outro host,
+// sem /movie|series/ no caminho) com a credencial DO SERVIDOR embutida —
+// o ibo_rewrite_m3u só reescrevia URLs do host do painel, então as diretas
+// iam cruas para o cliente. Com a chave IBO_M3U_KEY configurada (env do
+// serviço PHP, qualquer string longa), essas URLs viram um token opaco
+// (stream.php?x=<token>): o cliente nunca vê o host nem a credencial; o
+// shim descriptografa no servidor e repassa o vídeo. Sem a chave, o
+// comportamento é o de antes (URLs diretas) — nada quebra até o dono ligar.
+// ATENÇÃO: com o token ligado, TODO o tráfego de vídeo do APK passa pelo
+// servidor do CinePlus (mais carga/latência) — decisão do dono.
+function ibo_m3u_key() {
+    $raw = getenv('IBO_M3U_KEY') ?: '';
+    if ($raw === '') return '';
+    return hash('sha256', $raw, true); // 32 bytes, qualquer formato de entrada
+}
+function ibo_m3u_encrypt_url($url) {
+    $key = ibo_m3u_key();
+    if ($key === '' || !function_exists('openssl_encrypt')) return '';
+    $iv = random_bytes(16);
+    $ct = openssl_encrypt($url, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    if ($ct === false) return '';
+    $b64 = base64_encode($iv . $ct);
+    return rtrim(strtr($b64, '+/', '-_'), '=');
+}
+function ibo_m3u_decrypt_url($token) {
+    $key = ibo_m3u_key();
+    if ($key === '' || !function_exists('openssl_decrypt')) return '';
+    $token = (string)$token;
+    if ($token === '' || !preg_match('#^[A-Za-z0-9\-_]+$#', $token)) return '';
+    $raw = base64_decode(strtr($token, '-_', '+/'), true);
+    if ($raw === false || strlen($raw) <= 16) return '';
+    $iv = substr($raw, 0, 16);
+    $ct = substr($raw, 16);
+    $url = openssl_decrypt($ct, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    if (!is_string($url) || $url === '') return '';
+    return $url;
+}
+
 // Reescreve o corpo da M3U do painel: tira o ao vivo e aponta os streams
 // para o stream.php do shim. $cred é '&u=...&p=...' (ou os placeholders).
 function ibo_rewrite_m3u($body, $panelHost, $realHost, $cred) {
     $lines = explode("\n", $body);
     $out = [];
     $pendingExtinf = null;
+    $pendingIsLive = false;
+    $hasKey = (ibo_m3u_key() !== '');
     foreach ($lines as $line) {
         $line = rtrim($line, "\r");
         // Sem TV ao vivo no CinePlus: descarta o canal ao vivo e o #EXTINF dele.
-        if (strpos($line, '#EXTINF') === 0) { $pendingExtinf = $line; continue; }
+        if (strpos($line, '#EXTINF') === 0) {
+            $pendingExtinf = $line;
+            // As URLs diretas não têm /live/ no caminho — o grupo denuncia:
+            // "CANAIS ...", "24H ...", "AO VIVO". Só vale para o grupo.
+            $pendingIsLive = (bool)preg_match('/group-title="[^"]*(canal|canais|24h|ao vivo)[^"]*"/i', $line);
+            continue;
+        }
         if ($pendingExtinf !== null) {
-            if (preg_match('#^https?://[^/]+/live/#i', $line)) { $pendingExtinf = null; continue; }
+            $isUrl = (strpos($line, 'http://') === 0 || strpos($line, 'https://') === 0);
+            if (preg_match('#^https?://[^/]+/live/#i', $line) || ($pendingIsLive && $isUrl)) { $pendingExtinf = null; $pendingIsLive = false; continue; }
             $out[] = $pendingExtinf;
             $pendingExtinf = null;
+            $pendingIsLive = false;
         }
+        $rewritten = false;
         if (preg_match('#^https?://([^/]+)/((live|movie|series)/[^/]+/[^/]+/.+)$#i', $line, $m)) {
             $host = strtolower($m[1]);
             if ($host === strtolower((string)$panelHost) || $host === strtolower((string)$realHost)) {
                 $line = 'stream.php?seg=' . rawurlencode($m[2]) . $cred;
+                $rewritten = true;
             }
+        }
+        if (!$rewritten && $hasKey && preg_match('#^https?://[^/]+/.+\.(ts|mp4|mkv|m3u8|avi|mov|webm|mpg|mpeg|m2ts|mp2t)(\?.*)?$#i', $line)) {
+            // URL direta de stream (outro host, sem /movie|series/ no caminho,
+            // ou com o caminho mas noutro host): vira token opaco — o cliente
+            // nunca vê o host nem a credencial do servidor.
+            $tok = ibo_m3u_encrypt_url($line);
+            if ($tok !== '') $line = 'stream.php?x=' . $tok . $cred;
         }
         $out[] = $line;
     }
@@ -368,6 +426,34 @@ function ibo_filter_adult_items($items, $kind, $settings) {
         $out[] = $it;
     }
     return array_values($out);
+}
+
+// ---- limpeza de URLs do painel nas respostas (ver api.php) ----
+// Remove `direct_source` (URL completa do stream, com host e credencial DO
+// SERVIDOR) e qualquer URL de stream hospedada no painel/proxy.
+function ibo_panel_hosts($settings) {
+    $hosts = [];
+    foreach ([ibo_panel_base_url($settings), ibo_normalize_panel_url($settings['sigma_url'] ?? '')] as $u) {
+        $h = parse_url((string)$u, PHP_URL_HOST);
+        if (is_string($h) && $h !== '') $hosts[] = strtolower($h);
+    }
+    return array_values(array_unique($hosts));
+}
+function ibo_scrub_panel_urls($data, $hosts) {
+    if (!is_array($data)) return $data;
+    $hosts = array_map('strtolower', (array)$hosts);
+    foreach ($data as $k => $v) {
+        if ($k === 'direct_source') { unset($data[$k]); continue; }
+        if (is_array($v)) { $data[$k] = ibo_scrub_panel_urls($v, $hosts); continue; }
+        if (is_string($v) && $hosts !== [] && preg_match('#^https?://#i', $v)) {
+            $h = parse_url($v, PHP_URL_HOST);
+            if ($h !== null && in_array(strtolower((string)$h), $hosts, true)) {
+                $path = parse_url($v, PHP_URL_PATH) ?? '';
+                if (preg_match('#/(live|movie|series)/#i', $path)) unset($data[$k]);
+            }
+        }
+    }
+    return $data;
 }
 
 // ---- respostas de erro ----

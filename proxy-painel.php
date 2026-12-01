@@ -3,7 +3,7 @@
  * proxy-painel.php — Proxy do painel Xtream para o NOFLIX (CinePlus)
  *
  * POR QUE EXISTE:
- * O painel (nvix.site:80) só responde à API (player_api.php / get.php /
+ * O painel do fornecedor só responde à API (player_api.php / get.php /
  * streams) para IPs liberados. O IP do cPanel está liberado, o da Oracle
  * (onde roda o NOFLIX) NÃO está — de lá o painel devolve 404 em tudo.
  * Este arquivo fica NO CPANEL (que o painel aceita) e encaminha as chamadas
@@ -11,7 +11,7 @@
  *
  * COMO FUNCIONA:
  *   NOFLIX (Oracle) chama:  https://<seu-cpanel>/proxy-painel.php/player_api.php?username=..&password=..&action=..
- *   Este arquivo chama:     http://nvix.site:80/player_api.php?username=..&password=..&action=..
+ *   Este arquivo chama:     <URL-DO-PAINEL>/player_api.php?username=..&password=..&action=..
  *   e devolve a resposta (JSON ou binário) para o NOFLIX.
  * O mesmo vale para os streams: /live/usuario/senha/123.m3u8, /movie/..., .ts etc.
  *
@@ -61,11 +61,12 @@
  */
 
 // ---- configuração (edite aqui se precisar) ----
-// $PANEL_BASE é o padrão (reserva). O NOFLIX normalmente manda a URL do
-// painel em cada chamada (?panel=http://...), que vem do campo "URL do
-// Servidor" do admin — trocou lá, o proxy passa a usar a nova URL sozinho,
-// sem precisar editar este arquivo. Só edite aqui se quiser outro padrão.
-$PANEL_BASE = 'http://nvix.site:80';   // painel Xtream (sem barra no fim)
+// $PANEL_BASE é SEMPRE vazio (falha fechada). A URL do painel vem do
+// NOFLIX em cada chamada (?panel=<URL>), que vem do campo "URL do
+// Servidor" do admin — trocou lá, o proxy passa a usar a nova URL sozinho.
+// NUNCA coloque a URL do painel aqui: este arquivo vive num repositório
+// público e a URL do fornecedor não pode aparecer nele.
+$PANEL_BASE = '';   // vazio de propósito (sem barra no fim)
 $ALLOWED_IP = '129.146.127.7';            // IP público da Oracle (onde roda o NOFLIX)
 
 // ---- faixas oficiais da Cloudflare (cloudflare.com/ips, conferidas em

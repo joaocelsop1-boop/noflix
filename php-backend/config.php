@@ -536,6 +536,41 @@ function panel_base_url($settings) {
     return normalize_panel_url($settings['sigma_url'] ?? '');
 }
 
+// ---- URLs de stream opacas (esconder o fornecedor nas playlists) ----
+// Mesmo mecanismo do shim (ibo-shim/common.php): com a chave IBO_M3U_KEY
+// configurada (env do serviço PHP, qualquer string longa), URLs de stream
+// de outros hosts viram um token opaco (stream.php?x=<token>). Sem a chave,
+// o comportamento é o de antes — nada quebra até o dono ligar. Manter as
+// duas cópias iguais (a do shim é independente porque o shim também roda
+// fora deste app).
+function stream_token_key() {
+    $raw = getenv('IBO_M3U_KEY') ?: '';
+    if ($raw === '') return '';
+    return hash('sha256', $raw, true); // 32 bytes, qualquer formato de entrada
+}
+function stream_token_encrypt_url($url) {
+    $key = stream_token_key();
+    if ($key === '' || !function_exists('openssl_encrypt')) return '';
+    $iv = random_bytes(16);
+    $ct = openssl_encrypt($url, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    if ($ct === false) return '';
+    $b64 = base64_encode($iv . $ct);
+    return rtrim(strtr($b64, '+/', '-_'), '=');
+}
+function stream_token_decrypt_url($token) {
+    $key = stream_token_key();
+    if ($key === '' || !function_exists('openssl_decrypt')) return '';
+    $token = (string)$token;
+    if ($token === '' || !preg_match('#^[A-Za-z0-9\-_]+$#', $token)) return '';
+    $raw = base64_decode(strtr($token, '-_', '+/'), true);
+    if ($raw === false || strlen($raw) <= 16) return '';
+    $iv = substr($raw, 0, 16);
+    $ct = substr($raw, 16);
+    $url = openssl_decrypt($ct, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    if (!is_string($url) || $url === '') return '';
+    return $url;
+}
+
 // Usuário logado (cliente ou admin) — retorna a linha da tabela users ou null.
 // tudo51 (B5): o token da sessão precisa EXISTIR em user_sessions daquele
 // usuário (N sessões, limite = plans.screens). Se não existir, ESTA sessão

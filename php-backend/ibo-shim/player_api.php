@@ -189,4 +189,4 @@ if ($action === 'get_live_streams') {
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache');
-echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+echo json_encode(ibo_scrub_panel_urls($data, ibo_panel_hosts($settings)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

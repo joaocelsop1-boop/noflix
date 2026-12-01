@@ -49,7 +49,7 @@ $GLOBALS['panelUser'] = $panelUser;
 $GLOBALS['panelPass'] = $panelPass;
 // URL real do painel (do admin) — a reescrita da playlist compara o host
 // das URLs do painel com ESTE host (e com o do proxy). Sem isso, a playlist
-// .m3u8 que vem do painel traz URLs do painel (glove77) que não batiam com
+// .m3u8 que vem do painel traz URLs do painel que não batiam com
 // o host do proxy e voltavam diretas (credencial exposta + ao vivo falhando).
 $GLOBALS['panelRealHost'] = normalize_panel_url($settings['sigma_url'] ?? '');
 // Parâmetro que diz ao proxy qual painel usar (vem do admin). Só é usado
@@ -172,7 +172,16 @@ function rewrite_panel_uri($uri, $playlistUrl) {
     foreach ($hosts as [$hh, $pp]) {
         if (strtolower($p['host'] ?? '') === $hh && (int)$pPort === $pp) { $match = true; break; }
     }
-    if (!$match) return $abs; // URL externa (CDN etc.): deixa como está
+    if (!$match) {
+        // URL de outro host (servidor de stream): com a chave, vira token
+        // opaco — senão voltava direta, com host e credencial expostos.
+        $ext0 = strtolower(pathinfo(parse_url($abs, PHP_URL_PATH) ?? '', PATHINFO_EXTENSION));
+        if ($ext0 !== '' && stream_token_key() !== '') {
+            $tok = stream_token_encrypt_url($abs);
+            if ($tok !== '') return 'stream.php?x=' . $tok;
+        }
+        return $abs; // URL externa (CDN etc.): deixa como está
+    }
     $path = $p['path'] ?? '';
     // tira /tipo/usuario/senha/ do começo — a senha nunca volta p/ o navegador
     if (!preg_match('#^/(live|movie|series)/[^/]+/[^/]+/(.+)$#', $path, $m)) {
@@ -285,6 +294,26 @@ function serve_passthrough($url, $ext) {
 }
 
 // ---------- roteamento ----------
+// ---- stream opaco (?x=<token>): igual ao shim (ver ibo-shim/stream.php) ----
+if (isset($_GET['x'])) {
+    $up = stream_token_decrypt_url($_GET['x']);
+    if ($up === '' || !preg_match('#^https?://#i', $up)) stream_fail(400, 'Parametro invalido.');
+    $uh = parse_url($up, PHP_URL_HOST) ?? '';
+    $upath = parse_url($up, PHP_URL_PATH) ?? '';
+    $uhLow = strtolower($uh);
+    if ($uhLow === '' || $uhLow === 'localhost' || $uhLow === 'php' || $uhLow === 'db' || $uhLow === 'app'
+        || preg_match('#^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)#', $uhLow)) {
+        stream_fail(400, 'Parametro invalido.');
+    }
+    $ext = strtolower(pathinfo($upath, PATHINFO_EXTENSION));
+    if ($ext === 'ts' && !preg_match('#/(movie|series)/#i', $upath)) stream_fail(403, 'TV ao vivo indisponivel.');
+    if (!in_array($ext, $ALLOWED_EXTS, true)) $ext = 'mp4';
+    if ($ext === 'm3u8') {
+        serve_playlist($up);
+    }
+    serve_passthrough($up, $ext);
+}
+
 if (isset($_GET['pl'])) {
     $v = valid_rest($_GET['pl']);
     if (!$v) stream_fail(400, 'Parametro invalido.');

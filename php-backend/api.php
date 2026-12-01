@@ -196,6 +196,38 @@ function sigma_url($settings, $action, $extra = '') {
     return $base . '/player_api.php?username=' . urlencode($settings['sigma_username']) . '&password=' . urlencode($settings['sigma_password']) . '&action=' . $action . $extra . $panelParam;
 }
 
+// ---------- limpeza de URLs do painel nas respostas ----------
+// O painel Xtream às vezes devolve `direct_source` (URL completa do stream,
+// com o host de stream e a credencial DO SERVIDOR) em get_vod_info /
+// get_series_info — e URLs de capa hospedadas no próprio painel. Se isso
+// chegasse ao navegador, o cliente via o fornecedor e a credencial.
+// Remove `direct_source` em qualquer profundidade e qualquer URL cujo host
+// seja o do painel/proxy e cujo caminho seja de stream (/live/|/movie/|/series/).
+function panel_hosts($settings) {
+    $hosts = [];
+    foreach ([panel_base_url($settings), normalize_panel_url($settings['sigma_url'] ?? '')] as $u) {
+        $h = parse_url((string)$u, PHP_URL_HOST);
+        if (is_string($h) && $h !== '') $hosts[] = strtolower($h);
+    }
+    return array_values(array_unique($hosts));
+}
+function scrub_panel_urls($data, $hosts) {
+    if (!is_array($data)) return $data;
+    $hosts = array_map('strtolower', (array)$hosts);
+    foreach ($data as $k => $v) {
+        if ($k === 'direct_source') { unset($data[$k]); continue; }
+        if (is_array($v)) { $data[$k] = scrub_panel_urls($v, $hosts); continue; }
+        if (is_string($v) && $hosts !== [] && preg_match('#^https?://#i', $v)) {
+            $h = parse_url($v, PHP_URL_HOST);
+            if ($h !== null && in_array(strtolower((string)$h), $hosts, true)) {
+                $path = parse_url($v, PHP_URL_PATH) ?? '';
+                if (preg_match('#/(live|movie|series)/#i', $path)) unset($data[$k]);
+            }
+        }
+    }
+    return $data;
+}
+
 // ---------- filtro de conteúdo adulto ----------
 function is_adult_category($name) {
     return (bool) preg_match('/adult|xxx|porn|erotic|\+?18|rated\s*x/i', (string)$name);
@@ -1352,7 +1384,7 @@ switch ($action) {
         if ($res['error']) {
             echo json_encode(['error' => true, 'message' => 'Não foi possível carregar os detalhes.']);
         } else {
-            echo json_encode($res['data']);
+            echo json_encode(scrub_panel_urls($res['data'], panel_hosts($settings)));
         }
         break;
 
@@ -1364,7 +1396,7 @@ switch ($action) {
         if ($res['error']) {
             echo json_encode(['error' => true, 'message' => 'Não foi possível carregar os episódios.']);
         } else {
-            echo json_encode($res['data']);
+            echo json_encode(scrub_panel_urls($res['data'], panel_hosts($settings)));
         }
         break;
 

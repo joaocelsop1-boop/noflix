@@ -1,0 +1,24 @@
+# CinePlus — protege o backend PHP contra acesso direto a arquivos sensíveis.
+# O Next.js repassa /php/* para cá sem autenticação; sem isto, qualquer um
+# baixava o cache da M3U (com as credenciais do painel) e os .sql/.md.
+# Só arquivos .php são executados; o resto é negado.
+
+Options -Indexes
+
+# Nega o diretório de cache (M3U, status, catálogo) — só o PHP lê.
+RewriteEngine On
+RewriteRule ^cache/ - [F,L]
+
+# Nega arquivos sensíveis na raiz e subpastas.
+<FilesMatch "\.(sql|md)$">
+    Require all denied
+</FilesMatch>
+<Files "Dockerfile">
+    Require all denied
+</Files>
+
+# Não revela a versão do PHP nem erros com caminhos internos.
+<IfModule mod_php.c>
+    php_value expose_php Off
+    php_value display_errors Off
+</IfModule>

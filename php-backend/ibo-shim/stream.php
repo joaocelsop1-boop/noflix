@@ -83,7 +83,19 @@ function shim_rewrite_panel_uri($uri, $playlistUrl, $email, $password) {
     foreach ($hosts as $hh) {
         if (strtolower($p['host'] ?? '') === $hh[0] && (int)$pPort === $hh[1]) { $match = true; break; }
     }
-    if (!$match) return $abs; // URL externa (CDN etc.): deixa como está
+    if (!$match) {
+        // URL de outro host (servidor de stream): com a chave, vira token
+        // opaco — senão voltava direta, com host e credencial expostos.
+        $ext0 = strtolower(pathinfo(parse_url($abs, PHP_URL_PATH) ?? '', PATHINFO_EXTENSION));
+        if ($ext0 !== '' && ibo_m3u_key() !== '') {
+            $tok = ibo_m3u_encrypt_url($abs);
+            if ($tok !== '') {
+                $cred = '&u=' . rawurlencode($email) . '&p=' . rawurlencode($password);
+                return 'stream.php?x=' . $tok . $cred;
+            }
+        }
+        return $abs; // URL externa (CDN etc.): deixa como está
+    }
     $path = $p['path'] ?? '';
     if (!preg_match('#^/(live|movie|series)/[^/]+/[^/]+/(.+)$#', $path, $m)) return $abs;
     $target = $m[1] . '/' . $m[2];
@@ -189,6 +201,62 @@ if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || 
 }
 $GLOBALS['shimPanelHost'] = ibo_panel_base_url($settings);
 $GLOBALS['shimPanelRealHost'] = ibo_normalize_panel_url($settings['sigma_url'] ?? '');
+
+// ---- stream opaco (?x=<token>): URL do fornecedor descriptografada no servidor ----
+// O token só é gerado pelo ibo_rewrite_m3u (cache da M3U) com a chave
+// IBO_M3U_KEY; sem a chave, nenhum token válido existe. Sem chave ou token
+// inválido → 400. O host descriptografado nunca é devolvido ao cliente.
+function shim_serve_token_playlist($url, $email, $password) {
+    $res = ibo_upstream_get($url, 25);
+    if (!empty($res['too_big'])) {
+        shim_serve_passthrough($url, 'mp4');
+    }
+    if ($res['error']) ibo_text_fail(502, 'Playlist indisponivel.');
+    $lines = explode("\n", $res['body']);
+    $out = [];
+    $cred = '&u=' . rawurlencode($email) . '&p=' . rawurlencode($password);
+    foreach ($lines as $line) {
+        $line = rtrim($line, "\r");
+        if ($line === '') { $out[] = $line; continue; }
+        if ($line[0] === '#') {
+            $line = preg_replace_callback('/URI="([^"]+)"/', function ($m) use ($res, $cred) {
+                $abs = shim_resolve_url($m[1], $res['url']);
+                $tok = ibo_m3u_encrypt_url($abs);
+                return ($tok !== '') ? 'URI="stream.php?x=' . $tok . $cred . '"' : $m[0];
+            }, $line);
+            $out[] = $line;
+        } else {
+            $abs = shim_resolve_url($line, $res['url']);
+            $tok = ibo_m3u_encrypt_url($abs);
+            $out[] = ($tok !== '') ? ('stream.php?x=' . $tok . $cred) : $line;
+        }
+    }
+    header('Content-Type: application/vnd.apple.mpegurl');
+    header('Cache-Control: no-cache');
+    echo implode("\n", $out);
+    exit;
+}
+
+if (isset($_GET['x'])) {
+    $up = ibo_m3u_decrypt_url($_GET['x']);
+    if ($up === '' || !preg_match('#^https?://#i', $up)) ibo_text_fail(400, 'Parametro invalido.');
+    $uh = parse_url($up, PHP_URL_HOST) ?? '';
+    $upath = parse_url($up, PHP_URL_PATH) ?? '';
+    // Defesa em profundidade: nunca buscar endereço interno/privado.
+    $uhLow = strtolower($uh);
+    if ($uhLow === '' || $uhLow === 'localhost' || $uhLow === 'php' || $uhLow === 'db' || $uhLow === 'app'
+        || preg_match('#^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)#', $uhLow)) {
+        ibo_text_fail(400, 'Parametro invalido.');
+    }
+    $ext = strtolower(pathinfo($upath, PATHINFO_EXTENSION));
+    // Ao vivo não passa por aqui: .ts sem /movie|/series/ é canal ao vivo.
+    if ($ext === 'ts' && !preg_match('#/(movie|series)/#i', $upath)) ibo_text_fail(403, 'TV ao vivo indisponivel.');
+    if (!in_array($ext, $ALLOWED_EXTS, true)) $ext = 'mp4';
+    if ($ext === 'm3u8') {
+        shim_serve_token_playlist($up, $email, $password);
+    }
+    shim_serve_passthrough($up, $ext);
+}
 
 // ---- roteamento ----
 if (isset($_GET['pl'])) {
