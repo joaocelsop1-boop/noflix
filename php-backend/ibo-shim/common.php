@@ -755,8 +755,12 @@ function ibo_device_pdo() {
 }
 
 // Gate do login do aplicativo/TV. Retorna ['allowed'=>bool,
-// 'message'=>string, 'reason'=>string]. Bloqueia o NOVO login quando as
-// telas já estão ocupadas por outro aparelho; nunca expulsa ninguém.
+// 'message'=>string, 'reason'=>string, 'token'=>string]. O 'token' é o
+// token da sessão deste aparelho (existente ou recém-criada) — o get.php
+// o injeta nas URLs da M3U (?d=<token>) para o stream.php identificar o
+// aparelho com precisão (ver ibo_device_session_enforce). Bloqueia o NOVO
+// login quando as telas já estão ocupadas por outro aparelho; nunca
+// expulsa ninguém.
 function ibo_device_session_gate($pdo, $user) {
     $userId = (int)($user['id'] ?? 0);
     if ($userId <= 0) return ['allowed' => false, 'message' => 'Usuário inválido.', 'reason' => 'no-user'];
@@ -779,13 +783,13 @@ function ibo_device_session_gate($pdo, $user) {
         // Limpa só as linhas velhas DO SHIM (nunca as do site).
         $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at < (NOW() - INTERVAL " . $ttl . " MINUTE)")->execute([$userId]);
         // Este aparelho já tem sessão? Só renova e libera.
-        $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label = ? LIMIT 1");
+        $sel = $pdo->prepare("SELECT id, token FROM user_sessions WHERE user_id = ? AND device_label = ? LIMIT 1");
         $sel->execute([$userId, $label]);
         $row = $sel->fetch();
         if ($row) {
             $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ?")->execute([(int)$row['id']]);
             $pdo->commit();
-            return ['allowed' => true, 'message' => '', 'reason' => 'existing'];
+            return ['allowed' => true, 'message' => '', 'reason' => 'existing', 'token' => (string)($row['token'] ?? '')];
         }
         // Conta as sessões ATIVAS (site + TV/APK) contra o limite do plano.
         $cnt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE)");
@@ -800,7 +804,7 @@ function ibo_device_session_gate($pdo, $user) {
         $token = bin2hex(random_bytes(32));
         $pdo->prepare("INSERT INTO user_sessions (user_id, token, device_label) VALUES (?, ?, ?)")->execute([$userId, $token, $label]);
         $pdo->commit();
-        return ['allowed' => true, 'message' => '', 'reason' => 'new'];
+        return ['allowed' => true, 'message' => '', 'reason' => 'new', 'token' => $token];
     } catch (Exception $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('ibo-device-session: erro no gate (' . $e->getMessage() . ') — liberando login.');
@@ -842,6 +846,125 @@ function ibo_device_session_touch($pdo, $user, $prune = false) {
         }
     } catch (Exception $e) {
         // Nunca quebra a reprodução/consulta por causa do toque.
+    }
+}
+
+// ---- enforce da trava de telas nas CONSULTAS e na REPRODUÇÃO ----
+// Por que o gate sozinho não bastava (bug confirmado 01/12 00:47): o
+// gate só roda no LOGIN (player_api.php) e no get.php. Um aparelho que
+// já estava logado — ou que tem a playlist em cache no app — nunca mais
+// passa pelo gate: as actions do player_api.php e o stream.php só faziam
+// o TOQUE (renovar o last_seen_at), que nunca bloqueia. Resultado: o
+// login era bloqueado ("a conta expirou", mensagem genérica do app para
+// auth=0), mas o app via a lista de filmes e tocava tudo normalmente.
+// O enforce fecha esse buraco: ele roda em TODA consulta (actions) e em
+// TODO trecho de vídeo (stream.php) e BLOQUEIA quando o aparelho está
+// acima do limite — sem criar sessão (quem cria é o gate, no login).
+//
+// Ordem de verificação:
+// 1) Token de aparelho (?d=<token da sessão>, 64 hex). É o caminho
+//    preciso: o get.php injeta o token nas URLs da M3U, então o
+//    stream.php sabe EXATAMENTE qual sessão é este aparelho — não
+//    depende do User-Agent. Token válido e ativo → renova e libera.
+//    Token presente mas inválido/expirado → BLOQUEIA (a sessão acabou;
+//    o aparelho tem que logar de novo / buscar a playlist de novo).
+// 2) Sem token: chave do aparelho (User-Agent + IP).
+//    - $strictKey=true (actions do player_api.php): o User-Agent é o
+//      mesmo do login (OkHttp), então a chave BATE. Sessão ativa com
+//      esta chave → renova e libera. Sem sessão para esta chave →
+//      conta as ativas; se o limite estourou → BLOQUEIA.
+//    - $strictKey=false (stream.php): o player usa outro User-Agent
+//      que o login (ExoPlayer x OkHttp), então a chave NÃO bate —
+//      exigir a chave exata aqui travaria até o aparelho legítimo.
+//      Se existe ALGUMA sessão de APK ativa, a reprodução é coberta
+//      por ela → renova a mais recente e libera. Se NÃO existe nenhuma
+//      sessão de APK, conta todas as ativas (site + APK); se o limite
+//      estourou → BLOQUEIA. (É o caso do dono: site com a tela, nenhum
+//      aparelho com sessão — os 2 celulares são bloqueados no vídeo.)
+//    Em ambos, se o limite NÃO estourou, libera.
+// Admin passa direto. Sem banco (remote) libera. Erro de banco libera
+// (fail-open) e loga — uma falha do banco não pode trancar os clientes
+// fora da TV. LIMITAÇÃO HONESTA: sem token (M3U antiga em cache no app
+// ou URL montada pelo app), dois aparelhos idênticos atrás do mesmo
+// proxy continuam indistinguíveis e um pode "pegar carona" na sessão
+// de APK do outro; o token (M3U nova, via get.php) é o que distingue
+// com precisão — a carona some quando o app busca a playlist de novo.
+function ibo_device_session_enforce($pdo, $user, $strictKey = true) {
+    $userId = (int)($user['id'] ?? 0);
+    if ($userId <= 0) return ['allowed' => false, 'message' => 'Usuário inválido.'];
+    if (($user['role'] ?? '') === 'admin') return ['allowed' => true, 'message' => ''];
+    if ($pdo === null) return ['allowed' => true, 'message' => ''];
+    try {
+        ibo_device_sessions_ensure_schema($pdo);
+    } catch (Exception $e) {
+        return ['allowed' => true, 'message' => ''];
+    }
+    $ttl = (int)IBO_DEVICE_SESSION_TTL_MIN;
+    $touchMin = (int)IBO_DEVICE_SESSION_TOUCH_MIN;
+    $blockedMsg = 'Este e-mail já está em uso em outro aparelho. Feche o outro aparelho e tente de novo.';
+    try {
+        // 1) Token de aparelho (?d=...): identificação precisa.
+        $tok = trim((string)($_GET['d'] ?? ''));
+        if ($tok !== '' && preg_match('/^[0-9a-f]{64}$/', $tok)) {
+            $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND token = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE) LIMIT 1");
+            $sel->execute([$userId, $tok]);
+            $row = $sel->fetch();
+            if ($row) {
+                $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)")->execute([(int)$row['id']]);
+                return ['allowed' => true, 'message' => ''];
+            }
+            error_log('ibo-device-session: BLOQUEADO user_id=' . $userId . ' token de aparelho invalido/expirado.');
+            return ['allowed' => false, 'message' => $blockedMsg];
+        }
+        // 2) Sem token: chave do aparelho.
+        $label = 'apk:' . ibo_device_key();
+        if ($strictKey) {
+            $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE) LIMIT 1");
+            $sel->execute([$userId, $label]);
+            $row = $sel->fetch();
+            if ($row) {
+                $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)")->execute([(int)$row['id']]);
+                return ['allowed' => true, 'message' => ''];
+            }
+            $cnt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE)");
+            $cnt->execute([$userId]);
+            $active = (int)$cnt->fetchColumn();
+            $limit = ibo_screens_limit($pdo, $user);
+            if ($active >= $limit) {
+                error_log('ibo-device-session: consulta BLOQUEADA user_id=' . $userId . ' label=' . $label . ' ativas=' . $active . ' limite=' . $limit . '.');
+                return ['allowed' => false, 'message' => $blockedMsg];
+            }
+            $sel2 = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE) ORDER BY last_seen_at DESC, id DESC LIMIT 1");
+            $sel2->execute([$userId]);
+            $r2 = $sel2->fetch();
+            if ($r2) {
+                $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)")->execute([(int)$r2['id']]);
+            }
+            return ['allowed' => true, 'message' => ''];
+        }
+        // $strictKey=false (stream.php): a chave do player não bate com
+        // a do login. Se existe ALGUMA sessão de APK ativa, a reprodução
+        // é coberta por ela — renova a mais recente e libera.
+        $sel = $pdo->prepare("SELECT id FROM user_sessions WHERE user_id = ? AND device_label LIKE 'apk:%' AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE) ORDER BY last_seen_at DESC, id DESC LIMIT 1");
+        $sel->execute([$userId]);
+        $row = $sel->fetch();
+        if ($row) {
+            $pdo->prepare("UPDATE user_sessions SET last_seen_at = NOW() WHERE id = ? AND last_seen_at < (NOW() - INTERVAL " . $touchMin . " MINUTE)")->execute([(int)$row['id']]);
+            return ['allowed' => true, 'message' => ''];
+        }
+        // Nenhuma sessão de APK: conta todas as ativas (site + APK).
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND last_seen_at >= (NOW() - INTERVAL " . $ttl . " MINUTE)");
+        $cnt->execute([$userId]);
+        $active = (int)$cnt->fetchColumn();
+        $limit = ibo_screens_limit($pdo, $user);
+        if ($active >= $limit) {
+            error_log('ibo-device-session: stream BLOQUEADO user_id=' . $userId . ' ativas=' . $active . ' limite=' . $limit . ' (sem sessao de APK).');
+            return ['allowed' => false, 'message' => $blockedMsg];
+        }
+        return ['allowed' => true, 'message' => ''];
+    } catch (Exception $e) {
+        error_log('ibo-device-session: erro no enforce (' . $e->getMessage() . ') — liberando.');
+        return ['allowed' => true, 'message' => ''];
     }
 }
 

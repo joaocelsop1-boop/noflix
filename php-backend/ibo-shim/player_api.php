@@ -183,9 +183,17 @@ $maxBytes = in_array($action, ['get_vod_streams', 'get_series'], true) ? (128 * 
 $extraParams = [];
 if ($extra !== '') parse_str(ltrim($extra, '&'), $extraParams);
 $failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
-// Toque na sessão deste aparelho (renova o last_seen_at): a consulta é
-// atividade — sem criar sessão e sem bloquear (ver common.php).
-ibo_device_session_touch($failoverPdo, $user, true);
+// ENFORCE da trava de telas (não só o toque): as consultas devolvem o
+// catálogo — um aparelho acima do limite não pode VER os filmes. Antes
+// isto aqui só renovava o last_seen_at e nunca bloqueava, então um
+// aparelho bloqueado no login via a lista completa (get_vod_streams /
+// get_series). $strictKey=true porque as actions usam o mesmo cliente
+// HTTP do login (mesmo User-Agent), então a chave do aparelho BATE
+// (ver common.php).
+$enforce = ibo_device_session_enforce($failoverPdo, $user, true);
+if (!$enforce['allowed']) {
+    ibo_json_fail(403, $enforce['message']);
+}
 $res = ibo_upstream_get_failover($failoverPdo, $settings, '/player_api.php', array_merge(['action' => $action], is_array($extraParams) ? $extraParams : []), $timeout, $maxBytes, 'json');
 if ($res['error']) {
     ibo_json_fail(502, 'panel-unavailable');

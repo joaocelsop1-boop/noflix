@@ -37,6 +37,12 @@ $gate = ibo_device_session_gate(ibo_device_pdo(), $user);
 if (!$gate['allowed']) {
     ibo_text_fail(403, $gate['message']);
 }
+// Token da sessão deste aparelho (devolvido pelo gate): vai nas URLs de
+// stream da M3U (?d=<token>) para o stream.php identificar o aparelho
+// com precisão (ver ibo_device_session_enforce). Sem ele, o stream só
+// consegue a heurística "existe sessão de APK" — e um aparelho a mais
+// pega carona nela. Sem token (admin/remote), serve a M3U como antes.
+$deviceToken = (string)($gate['token'] ?? '');
 
 $cred = '&u=' . rawurlencode($username) . '&p=' . rawurlencode($password);
 
@@ -50,6 +56,13 @@ if (is_file($cacheFile) && filesize($cacheFile) > 1000) {
     }
     $cached = file_get_contents($cacheFile);
     if ($cached !== false && $cached !== '') {
+        if ($deviceToken !== '') {
+            // Só as URLs de stream têm '&u=__U__' (as linhas #EXTINF não
+            // têm) — injeta o token do aparelho nelas antes de trocar as
+            // credenciais. Um str_replace a mais no cache (~100 MB) é
+            // barato (operação em C, mesmo custo do replace de __U__/__P__).
+            $cached = str_replace('&u=__U__', '&d=' . $deviceToken . '&u=__U__', $cached);
+        }
         header('Content-Type: application/x-mpegurl; charset=utf-8');
         header('Cache-Control: no-cache');
         echo str_replace(['__U__', '__P__'], [rawurlencode($username), rawurlencode($password)], $cached);
@@ -98,4 +111,11 @@ if (!$res['error'] && !empty($res['server']['url'])) {
 
 header('Content-Type: application/x-mpegurl; charset=utf-8');
 header('Cache-Control: no-cache');
-echo ibo_rewrite_m3u($res['body'], $panelHost, $realHost, $cred);
+$m3u = ibo_rewrite_m3u($res['body'], $panelHost, $realHost, $cred);
+if ($deviceToken !== '') {
+    // Caminho ao vivo (sem cache): as URLs já têm a credencial real
+    // (&u=<e-mail>), não o placeholder — injeta o token do aparelho do
+    // mesmo jeito.
+    $m3u = str_replace('&u=' . rawurlencode($username), '&d=' . $deviceToken . '&u=' . rawurlencode($username), $m3u);
+}
+echo $m3u;

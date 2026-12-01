@@ -231,10 +231,18 @@ if ($settings['sigma_username'] === '' || $settings['sigma_password'] === '' || 
 // $pdo do failover: no modo remote não há banco (o único candidato é o
 // $settings, sem promoção).
 $failoverPdo = ($mode === 'remote') ? null : ibo_pdo();
-// Toque na sessão deste aparelho (renova o last_seen_at enquanto o vídeo
-// toca): sem criar sessão e sem bloquear — a reprodução em curso nunca é
-// cortada (ver common.php).
-ibo_device_session_touch($failoverPdo, $user, false);
+// ENFORCE da trava de telas (não só o toque): o vídeo é o ponto onde a
+// trava tem que valer. Antes isto aqui só renovava o last_seen_at e
+// nunca bloqueava — um aparelho bloqueado no login tocava tudo pela
+// playlist em cache. Agora: token (?d=) válido → renova e libera;
+// sem token e sem nenhuma sessão de APK, com as telas ocupadas (ex.:
+// o site com a tela) → 403 e o vídeo NÃO toca. $strictKey=false porque
+// o player usa outro User-Agent que o login (ExoPlayer x OkHttp) —
+// exigir a chave exata travaria até o aparelho legítimo (ver common.php).
+$enforce = ibo_device_session_enforce($failoverPdo, $user, false);
+if (!$enforce['allowed']) {
+    ibo_text_fail(403, $enforce['message']);
+}
 $GLOBALS['shimPanelHost'] = ibo_panel_base_url($settings);
 $GLOBALS['shimPanelRealHost'] = ibo_normalize_panel_url($settings['sigma_url'] ?? '');
 
