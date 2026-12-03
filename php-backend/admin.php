@@ -367,6 +367,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    // Liberar telas: apaga as sessões do cliente (site + APK/TV) para ele
+    // poder entrar em outro aparelho na hora, sem esperar os 30 min de TTL
+    // da trava de sessão. Não mexe no plano, no vencimento nem na senha.
+    elseif ($action === 'clear_client_sessions') {
+        $id = intval($_POST['user_id']);
+        try {
+            $stmt = $pdo->prepare("DELETE FROM user_sessions WHERE user_id = ?");
+            $stmt->execute([$id]);
+            $n = $stmt->rowCount();
+            $msg = $n > 0 ? "Telas liberadas! $n sessão(ões) apagada(s) — o cliente já pode entrar em outro aparelho." : "Nenhuma sessão ativa para liberar.";
+        } catch (PDOException $e) {
+            $msg = "Não foi possível liberar as telas (tabela de sessões indisponível).";
+            $msgType = "error";
+        }
+    }
+
     // Atualizar Plano
     elseif ($action === 'update_plan') {
         $planId = intval($_POST['plan_id']);
@@ -1118,6 +1134,12 @@ $pendingCommissions = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM commissi
                       <button type="submit" class="text-xs px-2 py-1 bg-gray-800 hover:bg-red-900 text-red-300 rounded border border-gray-700">
                         <?= $c['status'] === 'blocked' ? 'Desbloquear' : 'Bloquear' ?>
                       </button>
+                    </form>
+                    <form method="POST" class="inline" onsubmit="return confirm('Liberar as telas de <?= htmlspecialchars(addslashes($c['name'])) ?>? Ele poderá entrar em outro aparelho na hora.')">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(csrf_token()) ?>">
+                      <input type="hidden" name="form_action" value="clear_client_sessions">
+                      <input type="hidden" name="user_id" value="<?= $c['id'] ?>">
+                      <button type="submit" class="text-xs px-2 py-1 bg-gray-800 hover:bg-amber-900 text-amber-300 rounded border border-gray-700">Liberar telas</button>
                     </form>
                   </div>
                 </td>
