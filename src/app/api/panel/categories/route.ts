@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cachedPanelCatalogue } from "@/app/api/catalogue/route";
+import { cachedPanelCatalogue } from "@/lib/panel-catalogue";
 import {
   fetchPanelCategories,
   type PanelCategoryKind,

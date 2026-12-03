@@ -960,9 +960,9 @@ function PanelRow({
         <Link
           href={href}
           data-tv-explore
-          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
+          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] transition-all duration-300"
         >
-          Explorar tudo
+          Ver tudo
           <ChevronRightIcon width={14} height={14} />
         </Link>
       </div>
@@ -1010,9 +1010,9 @@ function PanelTop10Row({
         <Link
           href={href}
           data-tv-explore
-          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
+          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] transition-all duration-300"
         >
-          Explorar tudo
+          Ver tudo
           <ChevronRightIcon width={14} height={14} />
         </Link>
       </div>
@@ -1818,7 +1818,10 @@ export function PanelHome({ data }: { data: PanelHomeData }) {
               da home (igual à Netflix) — o cliente vê de cara quando entra.
               Só aparece quando há algo para continuar. */}
           <PanelContinueRow />
-          <PanelTop10Row title="Top 10 Filmes" href={appUrl("/movies")} entries={visible.topMovies} />
+          {/* tudoGoldPlay: o ranking numerado vira "Em alta agora" (o
+              selo do GoldPlay) — os números gigantes já existem
+              (PanelTop10Row/.rank-numeral); só o rótulo muda. */}
+          <PanelTop10Row title="Em alta agora" href={appUrl("/movies")} entries={visible.topMovies} />
           <PanelTop10Row title="Top 10 Séries" href={appUrl("/tv-shows")} entries={visible.topSeries} />
 
           {myList.length > 0 && (

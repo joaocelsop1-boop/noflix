@@ -13,6 +13,43 @@ import type { TmdbMeta, TmdbRef } from "./tmdb-types";
 
 export type { TmdbMeta, TmdbRef };
 
+/** Nome do gênero em português -> id TMDB (para o "Mais como este" do
+ * detalhe no cliente). Espelho do GENRE_NAME de @/lib/tmdb (módulo de
+ * servidor — usa node:fs/node:path e não pode ser importado por um
+ * componente cliente). Os ids TMDB são estáveis; o mapa vive aqui para
+ * o cliente não puxar o módulo de servidor. */
+const GENRE_ID_BY_NAME = new Map<string, number>([
+  ["ação", 28],
+  ["aventura", 12],
+  ["animação", 16],
+  ["comédia", 35],
+  ["crime", 80],
+  ["documentário", 99],
+  ["drama", 18],
+  ["família", 10751],
+  ["fantasia", 14],
+  ["história", 36],
+  ["terror", 27],
+  ["música", 10402],
+  ["mistério", 9648],
+  ["romance", 10749],
+  ["ficção científica", 878],
+  ["suspense", 53],
+  ["guerra", 10752],
+  ["faroeste", 37],
+  ["filme de tv", 10770],
+  ["ação e aventura", 10759],
+  ["infantil", 10762],
+  ["notícias", 10763],
+  ["reality", 10764],
+  ["ficção científica e fantasia", 10765],
+  ["novela", 10766],
+]);
+
+export function tmdbGenreId(name: string): number | undefined {
+  return GENRE_ID_BY_NAME.get(name.trim().toLowerCase());
+}
+
 /**
  * Cliente da camada TMDB de exibição — tudo24.
  *

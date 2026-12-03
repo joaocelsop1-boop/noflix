@@ -53,8 +53,12 @@ type PrefetchHit = { status: number; body: StreamPrefetchBody | null };
 /** mesmo TTL do cache do servidor em /api/stream/route.ts */
 const TTL_MS = 10 * 60 * 1000;
 const MAX_ENTRIES = 20;
-/** o <video> de aquecimento vive no máximo isto — depois, só gasta banda */
-const MEDIA_TTL_MS = 30_000;
+/** o <video> de aquecimento vive no máximo isto — depois, só gasta banda.
+    tudoGoldPlay: 30s → 90s — o painel leva ~30s só para o primeiro byte
+    de um filme grande, e com 30s o aquecimento morria antes de baixar o
+    início; com 90s ele sobrevive à leitura do detalhe e o play abre com
+    o prefixo já em cache. */
+const MEDIA_TTL_MS = 90_000;
 
 const entries = new Map<string, { at: number; promise: Promise<PrefetchHit | null> }>();
 let warmVideo: HTMLVideoElement | null = null;

@@ -4,7 +4,7 @@ import {
   enrichCatalogueEntries,
   matchesSearch,
   normText,
-} from "@/app/api/catalogue/route";
+} from "@/lib/panel-catalogue";
 
 /**
  * GET /api/search?q=

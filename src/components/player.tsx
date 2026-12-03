@@ -15,7 +15,7 @@ import {
 } from "@/components/icons";
 import { useStore } from "@/components/store";
 import { cleanTitle } from "@/lib/title-clean";
-import { useTmdbMeta } from "@/lib/tmdb-client";
+import { tmdbGenreId, useTmdbMeta } from "@/lib/tmdb-client";
 import { Wordmark } from "@/components/wordmark";
 import { Artwork } from "@/components/artwork";
 import { shortMeta } from "@/lib/catalog";
@@ -47,7 +47,7 @@ import { PanelPosterCard } from "@/components/panel-home";
 import type { TmdbCastMember } from "@/lib/tmdb-types";
 import type { CatalogueEntry } from "@/lib/catalogue";
 import { fetchPanelMe, fetchPanelInfo } from "@/lib/panel";
-import { consumeStreamPrefetch, discardPrefetchMedia } from "@/lib/stream-prefetch";
+import { consumeStreamPrefetch, discardPrefetchMedia, prefetchStream } from "@/lib/stream-prefetch";
 import { TvModeContext } from "@/lib/tv-mode";
 import { tvHistoryPushLayer, tvHistoryRemoveLayer } from "@/lib/tv-history";
 import type { Season, Title } from "@/lib/types";
@@ -382,6 +382,10 @@ export function Player({
     genre?: string;
     duration?: number;
     year?: number;
+    /* tudoGoldPlay: id da categoria do painel (movie_data.category_id) —
+       alimenta o "Mais como este" no cliente, já que o servidor não
+       busca mais o get_vod_info (ver play page). */
+    categoryId?: string;
   }>({});
   useEffect(() => {
     if (!isPanelTitle || title.panel?.type !== "movie" || title.kind !== "movie") return;
@@ -413,6 +417,7 @@ export function Player({
         genre: typeof meta.genre === "string" && meta.genre.trim() ? meta.genre.trim() : undefined,
         duration,
         year: relYear,
+        categoryId: String(movieData.category_id ?? "").trim() || undefined,
       });
     });
     return () => {
@@ -467,8 +472,20 @@ export function Player({
     if (firstFrame) discardPrefetchMedia();
   }, [firstFrame]);
 
-  /* temporadas efetivas: as da página (TMDB/anime) ou as do painel */
-  const allSeasons = seasons.length > 0 ? seasons : panelSeasons;
+  /* temporadas efetivas: as da página (TMDB/anime) ou as do painel.
+     tudoGoldPlay: ordem canônica — o painel devolve os episódios fora
+     de ordem (The Chosen: E09/E10 antes de E01) e a lista tem que
+     renderizar sempre E01, E02, ... E10, não importa de qual fonte
+     (prop seasons ou panelSeasons) venha. */
+  const allSeasons = useMemo(() => {
+    const base = seasons.length > 0 ? seasons : panelSeasons;
+    return [...base]
+      .map((s) => ({
+        ...s,
+        episodes: [...s.episodes].sort((a, b) => a.number - b.number),
+      }))
+      .sort((a, b) => a.number - b.number);
+  }, [seasons, panelSeasons]);
 
   /* tudo24: dados de exibição do TMDB para títulos do painel (details=true
      traz a duração) — capa, backdrop, sinopse, nota e gêneros por cima dos
@@ -645,8 +662,16 @@ export function Player({
   /* tudo26: "Mais como este" — títulos do painel da mesma categoria/gênero
      (dados reais do painel, nunca inventados). */
   const [similar, setSimilar] = useState<CatalogueEntry[]>([]);
+  /* tudoGoldPlay: a categoria/gênero do "Mais como este" agora vem do
+     cliente — o servidor não busca mais o get_vod_info nem o TMDB (ver
+     play page). Filme: movieData.category_id que o fetchPanelInfo já
+     traz; série (ou sem categoria): 1º gênero do TMDB do cliente. */
+  const similarCategoryLive = similarCategory ?? movieMeta.categoryId;
+  const similarGenreLive =
+    similarGenre ??
+    (tmdbDetail?.genres?.[0] ? tmdbGenreId(tmdbDetail.genres[0]) : undefined);
   useEffect(() => {
-    if (!isPanelTitle || (!similarCategory && !similarGenre)) return;
+    if (!isPanelTitle || (!similarCategoryLive && !similarGenreLive)) return;
     /* tudo27 (item 1): limpa o "Mais como este" do título anterior — sem
        isso, os cartões velhos ficavam até o catálogo novo voltar. */
     setSimilar([]);
@@ -655,8 +680,8 @@ export function Player({
       tab: title.kind === "series" ? "series" : "movie",
       limit: "12",
     });
-    if (similarCategory) params.set("category", similarCategory);
-    else if (similarGenre) params.set("genre", String(similarGenre));
+    if (similarCategoryLive) params.set("category", similarCategoryLive);
+    else if (similarGenreLive) params.set("genre", String(similarGenreLive));
     void fetch(apiUrl(`/api/catalogue?${params.toString()}`), { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -670,7 +695,7 @@ export function Player({
     return () => {
       alive = false;
     };
-  }, [isPanelTitle, similarCategory, similarGenre, title.kind, title.panel?.id]);
+  }, [isPanelTitle, similarCategoryLive, similarGenreLive, title.kind, title.panel?.id]);
   /* temporada exibida no sheet (null = segue a temporada que está tocando) */
   const [sheetSeason, setSheetSeason] = useState<number | null>(null);
   const [chrome, setChrome] = useState(true);
@@ -753,6 +778,33 @@ export function Player({
         : resolvePlayer(DEFAULT_PLAYER, title, null),
     );
   }, [aniState, title]);
+
+  /* tudoGoldPlay: o detalhe do painel já aquece o stream — antes, a
+     resolução só começava no clique do "Assistir Agora", e o modal nem
+     sempre abria no caminho direto ao /play/0 (foi o filme levando
+     55–60s no teste ao vivo). Com o prefetch aqui, a resolução + o
+     aquecimento do início do vídeo rodam enquanto o usuário lê a
+     sinopse, e o play abre com o 1º quadro já quente. Série: S01E01
+     (o episódio que o "Assistir Agora" do detalhe toca); filme: o
+     próprio id. Uma vez por título (ref) — a `key` por título já
+     remonta o Player, o ref cobre re-render sem trocar de título. */
+  const detailPrefetchRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isPanelTitle || !title.panel || picked) return;
+    const key = `${title.panel.type}:${title.panel.id}`;
+    if (detailPrefetchRef.current === key) return;
+    detailPrefetchRef.current = key;
+    const params = new URLSearchParams({
+      panel: "1",
+      type: title.panel.type,
+      id: String(title.panel.id),
+    });
+    if (title.panel.type === "series") {
+      params.set("season", "1");
+      params.set("episode", "1");
+    }
+    prefetchStream(params);
+  }, [isPanelTitle, title.panel, picked]);
 
   /* our own player: resolve the real stream for this title/episode */
   useEffect(() => {
