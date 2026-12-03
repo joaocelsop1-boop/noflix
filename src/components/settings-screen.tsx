@@ -22,7 +22,7 @@ const TABS = [
   { id: "privacy", label: "Privacidade e dados" },
   { id: "servers", label: "Servidores" },
   { id: "developer", label: "Desenvolvedor" },
-  { id: "about", label: "About & legal" },
+  { id: "about", label: "Sobre e legal" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -61,14 +61,14 @@ export function SettingsScreen() {
       <main className="min-h-screen pb-16 pt-24 md:pt-28">
         <div className="mx-auto max-w-[1180px] px-4 md:px-10">
           <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[var(--nf-accent)]">
-            Account
+            Conta
           </p>
           <h1 className="mt-1 font-display text-[clamp(1.7rem,4vw,2.7rem)] leading-none text-white">
-            Settings
+            Configurações
           </h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/45">
             Deixe a CinePlus do seu jeito — cores, layout, reprodução e privacidade. Tudo é salvo neste
-            device and, if you are signed in to the cloud, mirrored to your account.
+            aparelho e, se você estiver conectado à nuvem, espelhado na sua conta.
           </p>
 
           <div className="mt-6 grid gap-6 lg:grid-cols-[220px_1fr]">
@@ -112,7 +112,7 @@ export function SettingsScreen() {
               }}
               className="text-[11.5px] text-white/45 underline-offset-4 transition hover:text-white hover:underline"
             >
-              Reset appearance &amp; playback
+              Redefinir aparência e reprodução
             </button>
           </div>
         </div>
@@ -197,7 +197,7 @@ function ProfilesPanel() {
                   />
                 ))}
                 <label className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/20 px-2.5 text-[11px] text-white/60">
-                  Custom
+                  Personalizada
                   <input
                     type="color"
                     value={profile.accent}
@@ -238,7 +238,7 @@ function ProfilesPanel() {
             </Field>
 
             <ToggleRow
-              title="Autoplay previews"
+              title="Prévias automáticas"
               hint="Trailers tocam automaticamente enquanto navega"
               value={profile.autoplay}
               onChange={(value) => updateProfile(profile.id, { autoplay: value })}
@@ -283,7 +283,7 @@ function ProfilesPanel() {
                   }}
                   className="rounded border border-white/20 px-2.5 py-1 text-[11px] text-white/75 transition hover:border-white hover:text-white"
                 >
-                  Switch
+                  Trocar
                 </button>
               )}
               {profiles.length > 1 && (
@@ -292,7 +292,7 @@ function ProfilesPanel() {
                   onClick={() => removeProfile(item.id)}
                   className="rounded px-2 py-1 text-[11px] text-white/40 transition hover:text-[#ff5c5c]"
                 >
-                  Delete
+                  Excluir
                 </button>
               )}
             </div>
@@ -361,7 +361,7 @@ function AppearancePanel() {
 
   return (
     <div className="space-y-5">
-      <Panel title="Accent colour" hint="Botões, destaques e anéis de foco em todo o site.">
+      <Panel title="Cor de destaque" hint="Botões, destaques e anéis de foco em todo o site.">
         <div className="flex flex-wrap items-center gap-2.5">
           {ACCENTS.map((colour) => (
             <button
@@ -379,7 +379,7 @@ function AppearancePanel() {
             />
           ))}
           <label className="inline-flex h-9 items-center gap-2 rounded-full border border-white/20 px-3 text-[12px] text-white/65">
-            Custom
+            Personalizada
             <input
               type="color"
               value={settings.accent}
@@ -391,11 +391,11 @@ function AppearancePanel() {
         <div className="mt-4 flex items-center gap-3">
           <button
             type="button"
-            className="rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-white"
+            className="rounded-md bg-[var(--nf-accent)] px-4 py-2 text-[13px] font-semibold text-[#07080f]"
           >
             Play
           </button>
-          <span className="text-[12.5px] text-white/55">Live preview of your accent</span>
+          <span className="text-[12.5px] text-white/55">Prévia ao vivo da sua cor</span>
         </div>
       </Panel>
 
@@ -404,7 +404,7 @@ function AppearancePanel() {
           {(
             [
               { id: "compact", label: "Compacto", hint: "Mais títulos de uma vez" },
-              { id: "cozy", label: "Aconchegante", hint: "Balanced" },
+              { id: "cozy", label: "Aconchegante", hint: "Equilibrado" },
               { id: "large", label: "Grande", hint: "Arte maior" },
             ] as const
           ).map((option) => (
@@ -447,7 +447,7 @@ function AppearancePanel() {
             onChange={(value) => updateSettings({ dataSaver: value })}
           />
           <ToggleRow
-            title="Autoplay trailers"
+            title="Trailers automáticos"
             hint="Prévias começam sozinhas"
             value={settings.autoplayTrailers}
             onChange={(value) => updateSettings({ autoplayTrailers: value })}
@@ -554,8 +554,8 @@ function PlaybackPanel() {
       </Panel>
 
       <Panel
-        title="Anime audio"
-        hint="VidNest, AniEmbed and CineLite's anime route all follow this."
+        title="Áudio de anime"
+        hint="A rota de anime do VidNest, AniEmbed e CineLite segue esta escolha."
       >
         <div className="grid grid-cols-2 gap-2">
           {(
@@ -584,7 +584,7 @@ function PlaybackPanel() {
 
       <Panel title="Comportamento de reprodução">
         <ToggleRow
-          title="Autoplay next episode"
+          title="Reproduzir o próximo episódio automaticamente"
           hint="As séries continuam sem você tocar em nada"
           value={settings.autoplayNext}
           onChange={(value) => updateSettings({ autoplayNext: value })}

@@ -5,96 +5,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Wordmark } from "@/components/wordmark";
 import { ensureDefaultProfile } from "@/components/store";
 import { fetchPanelMe, panelLogin, panelRegister } from "@/lib/panel";
-import { apiUrl, appUrl } from "@/lib/paths";
-import { artUrl } from "@/lib/img";
-import { cleanTitle } from "@/lib/title-clean";
+import { appUrl } from "@/lib/paths";
 import { usePanelMe } from "@/lib/use-panel-me";
 import { waHelpUrlFor } from "@/lib/support";
 import QRCode from "qrcode";
 
 type Mode = "login" | "register";
-
-/** Uma capa real do catálogo para a vitrine do login. */
-type ShowcasePoster = { key: string; name: string; poster: string };
-
-/** Quantas capas reais a vitrine do login mostra (mural + faixa). */
-const SHOWCASE_LIMIT = 24;
-
-/** Quantos resultados a busca por "moana" pode trazer (só os exatos viram capa). */
-const MOANA_SEARCH_LIMIT = 50;
-
-/** Título limpo normalizado ("Moana 2 4K" / "MOANA 2 (Cinema)" → "moana 2"). */
-function normCleanTitle(name: string): string {
-  return cleanTitle(name)
-    .title.normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-/**
- * tudo55: posição do título na vitrine — 0 = "Moana", 1 = "Moana 2",
- * null = qualquer outro. Igualdade EXATA do título limpo: "Moana: Um Mar
- * de Aventuras", "Moana 3" ou qualquer outro título que só contenha a
- * palavra não casa, e sufixo de painel ("4K", "(2024)", "Dublado") não
- * atrapalha porque o cleanTitle já o tirou.
- */
-function moanaRank(name: string): 0 | 1 | null {
-  const t = normCleanTitle(name);
-  if (t === "moana") return 0;
-  if (t === "moana 2") return 1;
-  return null;
-}
-
-/** Extrai as capas válidas de um payload de /api/catalogue. */
-function parseShowcase(data: unknown): ShowcasePoster[] {
-  if (!data || typeof data !== "object") return [];
-  const results = (data as { results?: unknown }).results;
-  if (!Array.isArray(results)) return [];
-  const real: ShowcasePoster[] = [];
-  for (const item of results) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as { key?: unknown; name?: unknown; poster?: unknown };
-    const poster = typeof rec.poster === "string" ? rec.poster : "";
-    const name = typeof rec.name === "string" ? rec.name : "";
-    const key = typeof rec.key === "string" ? rec.key : "";
-    if (!poster || !name || !key) continue;
-    real.push({ key, name, poster });
-  }
-  return real;
-}
-
-/**
- * tudo55: Moana e Moana 2 SEMPRE em primeiro — o título principal do
- * serviço não pode ficar fora da vitrine só porque não entrou nos 24
- * mais populares. `found` vem da busca por nome; `base` é a lista dos 24.
- * Sem duplicar: se já estiverem na base, só sobem para o começo (mesma
- * chave ou mesmo título limpo); se não estiverem, entram no começo com a
- * capa que a própria busca devolveu. Se nenhum dos dois for achado, a
- * lista volta como estava (fail open).
- */
-function pinMoanaFirst(base: ShowcasePoster[], found: ShowcasePoster[]): ShowcasePoster[] {
-  const pinned: ShowcasePoster[] = [];
-  const seenKeys = new Set<string>();
-  const seenTitles = new Set<string>();
-  const ranked = found
-    .map((entry) => ({ entry, rank: moanaRank(entry.name) }))
-    .filter((r): r is { entry: ShowcasePoster; rank: 0 | 1 } => r.rank !== null)
-    .sort((a, b) => a.rank - b.rank);
-  for (const { entry } of ranked) {
-    if (seenKeys.has(entry.key)) continue;
-    const title = normCleanTitle(entry.name);
-    if (seenTitles.has(title)) continue;
-    seenKeys.add(entry.key);
-    seenTitles.add(title);
-    pinned.push(entry);
-  }
-  const rest = base.filter(
-    (entry) => !seenKeys.has(entry.key) && !seenTitles.has(normCleanTitle(entry.name)),
-  );
-  return [...pinned, ...rest];
-}
 
 /**
  * Login / cadastro do painel — visual escuro estilo frameXTV/CinePlus.
@@ -121,13 +37,6 @@ export default function LoginPage() {
   const [planFromSite, setPlanFromSite] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
-  /* tudo54 (parte 3): vitrine de capas REAIS na tela de login — os
-     primeiros filmes do catálogo curado TMDB (a mesma fonte que a home
-     usa para visitante sem login: /api/catalogue deslogado serve o
-     catálogo curado, nunca o painel). Fail open: se a busca falhar ou
-     voltar vazia, `posters` fica [] e a página continua exatamente como
-     antes — o login nunca depende do catálogo. */
-  const [posters, setPosters] = useState<ShowcasePoster[]>([]);
 
   /* tudo58 (QR suporte TV): contato do admin via /api/panel/me — o MESMO
      caminho de navbar/footer (usePanelMe + me.support). Só WhatsApp:
@@ -196,31 +105,6 @@ export default function LoginPage() {
       setPlanFromSite(plano);
       setMode("register");
     }
-  }, []);
-
-  /* tudo55: vitrine com Moana fixo em primeiro — a lista dos 24 mais
-     populares (tudo54) + uma busca específica por "moana" no mesmo
-     endpoint; o pinMoanaFirst põe Moana e Moana 2 no começo sem duplicar.
-     Fail open: se qualquer uma das duas falhar, a outra continua valendo;
-     se nenhuma achar o Moana, a vitrine fica como estava. */
-  useEffect(() => {
-    let alive = true;
-    const fetchShowcase = (url: string): Promise<ShowcasePoster[]> =>
-      fetch(apiUrl(url))
-        .then((res) => (res.ok ? res.json() : null))
-        .then(parseShowcase)
-        .catch(() => []);
-    void Promise.all([
-      fetchShowcase(`/api/catalogue?tab=movie&offset=0&limit=${SHOWCASE_LIMIT}`),
-      fetchShowcase(`/api/catalogue?tab=movie&q=moana&limit=${MOANA_SEARCH_LIMIT}`),
-    ]).then(([base, found]) => {
-      if (!alive) return;
-      const merged = pinMoanaFirst(base, found);
-      if (merged.length > 0) setPosters(merged);
-    });
-    return () => {
-      alive = false;
-    };
   }, []);
 
   /* tudo26: o formulário renderiza IMEDIATO — antes a página mostrava
@@ -305,18 +189,15 @@ export default function LoginPage() {
           (globals.css NÃO foi tocado: estas regras têm a mesma
           especificidade das de lá e vencem por virem depois no documento;
           fora do modo TV nenhuma delas existe, e no desktop/celular a
-          página é byte a byte a mesma). O que muda na TV: sem a tagline e
-          sem a fileira "EM DESTAQUE" (o mural de fundo já mostra os filmes
-          de verdade — a fileira só existia porque no celular o mural fica
-          coberto pelo cartão), cabeçalho e cartão compactados, e o QR de
+          página é byte a byte a mesma). O que muda na TV: login limpo
+          (sem mural nem faixa de destaque — removidos em tudoDesign2),
+          cabeçalho e cartão compactados, e o QR de
           suporte encolhe em telas baixas (≤800px de altura) para não
           cobrir a borda direita do cartão. Conta de alturas no relatório
           da frente (base medida ao vivo 29/11: ~1120px a 1920w). */}
       <style>{`
         html.tv-mode .tv-login { padding-top: .5rem; padding-bottom: .5rem; }
         html.tv-mode .tv-login .wordmark { font-size: 36px; }
-        html.tv-mode .tv-login-tagline { display: none; }
-        html.tv-mode .tv-login-strip { display: none; }
         html.tv-mode .tv-login-card { margin-top: 1.25rem; padding: 1.25rem 1.75rem; }
         html.tv-mode .tv-login-card h1 { font-size: 1.4rem; margin-bottom: .75rem; }
         html.tv-mode .tv-login-card form { margin-top: 1.25rem; }
@@ -331,75 +212,10 @@ export default function LoginPage() {
           html.tv-mode .tv-support-qr-tile img { width: 96px; height: 96px; }
         }
       `}</style>
-      {/* tudo54 (parte 3): mural de capas REAIS atrás do login — os
-          mesmos filmes do catálogo (TMDB via /api/catalogue). Só renderiza
-          quando há capas; sem elas, o fundo escuro de sempre. */}
-      {posters.length > 0 && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-          <div className="grid h-full w-full grid-cols-4 gap-1 opacity-40 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
-            {posters.slice(0, 20).map((entry, i) => (
-              <img
-                key={`wall-${entry.key}`}
-                src={artUrl(entry.poster)}
-                alt=""
-                /* tudoTV2: as 8 primeiras capas do mural carregam ansiosas
-                   (antes TODAS eram lazy — o mural da entrada só completava
-                   segundos depois da primeira tinta, na TV ~6 s). */
-                loading={i < 8 ? "eager" : "lazy"}
-                fetchPriority={i < 8 ? "high" : "auto"}
-                className="h-full w-full object-cover"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-            ))}
-          </div>
-          <div className="absolute inset-0 bg-gradient-to-b from-[#07080f]/80 via-[#07080f]/60 to-[#07080f]/90" />
-        </div>
-      )}
       <div className="relative z-10 flex w-full flex-col items-center">
       <Link href={appUrl("/")} aria-label="CinePlus home">
         <Wordmark className="nf-rise text-[34px] md:text-[40px]" />
       </Link>
-      <p className="tv-login-tagline mt-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-white/40">
-        You&apos;re watching · CinePlus
-      </p>
-
-      {/* tudo54 (parte 3): faixa de capas reais acima do cartão — no
-          celular o mural de fundo fica quase todo coberto pelo cartão, então
-          a faixa garante que os filmes de verdade apareçam em qualquer tela.
-          Só existe quando há capas; sem elas, some sem deixar buraco.
-          tudo55: Moana e Moana 2 são as duas primeiras capas da faixa. */}
-      {posters.length > 0 && (
-        <section
-          aria-label="Filmes em destaque na CinePlus"
-          className="tv-login-strip mt-6 w-full max-w-md"
-        >
-          <p className="mb-2 text-center text-[11px] font-semibold uppercase tracking-[0.24em] text-white/50">
-            Em destaque na CinePlus
-          </p>
-          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {posters.map((entry, i) => (
-              <img
-                key={`strip-${entry.key}`}
-                src={artUrl(entry.poster)}
-                alt={entry.name}
-                title={entry.name}
-                /* tudo55: as 4 primeiras capas (Moana e Moana 2 à frente)
-                   carregam ansiosas e com prioridade alta — na carga fria
-                   o fundo ficava preto até as imagens decodificarem. */
-                loading={i < 4 ? "eager" : "lazy"}
-                fetchPriority={i < 4 ? "high" : "auto"}
-                className="h-[104px] w-[70px] shrink-0 rounded-md border border-white/10 object-cover shadow-lg"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* tudo49: cartão responsivo — w-full + max-w-md com o px-4 do main
           como respiro lateral, para nunca ser cortado em 390px; padding
           menor no celular estreito. */}
@@ -408,9 +224,11 @@ export default function LoginPage() {
         className="tv-login-card mt-8 w-full max-w-md rounded-[18px] border border-[#222842] bg-[#0f1220] p-[26px] shadow-2xl"
       >
         {planFromSite && (
-          <div className="mb-6 rounded-full bg-[#ff2bd6] px-4 py-2 text-center text-[13px] font-bold leading-relaxed text-white">
-            Plano escolhido: <b>{planFromSite}</b>
-            <span className="block text-[12px] text-white/60">Crie sua conta para continuar e pagar via Pix.</span>
+          <div className="mb-6 text-center">
+            <span className="inline-block rounded-full bg-[#ff2bd6] px-3.5 py-1.5 text-[12px] font-bold text-white">
+              Plano escolhido: <b>{planFromSite}</b>
+            </span>
+            <span className="mt-2 block text-[12px] text-white/60">Crie sua conta para continuar e pagar via Pix.</span>
           </div>
         )}
         {/* tudo54 (parte 3, inspeção ao vivo 12:21): o botão já era o
@@ -565,9 +383,9 @@ export default function LoginPage() {
       </div>
       {/* tudoMineTV: no celular (abaixo de md) o QR fica em fluxo, abaixo
           do cartão de login — o .support-qr fixo só aparece a partir de
-          md. Mesmo QR, mesma frase, visível antes de entrar. */}
+          xl (1280px). Mesmo QR, mesma frase, visível antes de entrar. */}
       {waHelpUrl && supportQr && (
-        <aside aria-label="Ajuda e suporte" className="mt-5 flex items-center gap-3 rounded-2xl border border-[#222842] bg-[#0f1220]/90 p-3 md:hidden">
+        <aside aria-label="Ajuda e suporte" className="mt-5 flex items-center gap-3 rounded-2xl border border-[#222842] bg-[#0f1220]/90 p-3 xl:hidden">
           <span className="shrink-0 rounded-[10px] bg-white p-1.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -603,7 +421,7 @@ export default function LoginPage() {
         </aside>
       )}
       {/* tudoMineTV: o MESMO QR no login NORMAL (fora, antes de entrar).
-          A classe .support-qr só aparece a partir de md e some no modo TV
+          A classe .support-qr só aparece a partir de xl (1280px) e some no modo TV
           (para não duplicar com o .tv-support-qr acima); no celular o QR
           vive em fluxo, abaixo do cartão (ver acima). Número lido em
           tempo de execução de me.support.whatsapp — nunca hardcoded. */}

@@ -679,11 +679,11 @@ html.tv-mode .nf-navbar { left: 0 !important; }
 /* ---- QR de suporte no login, modo NORMAL ----
    O QR de TV (.tv-support-qr) continua existindo só no modo TV
    (ver acima). Este é o do login normal: mesmo QR, mesma frase,
-   visível antes de entrar, a partir de md (no celular o QR vive
+   visível antes de entrar, a partir de xl (1280px) — abaixo disso o QR vive
    em fluxo, abaixo do cartão — ver login/page.tsx). Em TV ele
    some para não duplicar com o de TV. */
 .support-qr { display: none; }
-@media (min-width: 768px) {
+@media (min-width: 1280px) {
   .support-qr {
     position: fixed;
     right: 1.5rem;
