@@ -11,6 +11,7 @@ import { usePanelMe } from "@/lib/use-panel-me";
 import { formatDateBR, panelLogout } from "@/lib/panel";
 import { Wordmark } from "@/components/wordmark";
 import { ProfileAvatar } from "@/components/avatar";
+import { RenewQrModal } from "@/components/renew-qr-modal";
 import { cn } from "@/lib/cn";
 import { artUrl } from "@/lib/img";
 import {apiUrl, appUrl} from "@/lib/paths";
@@ -34,6 +35,11 @@ export function Navbar() {
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
   const [scrolled, setScrolled] = useState(false);
   const [menu, setMenu] = useState<null | "profile" | "bell" | "mobile">(null);
+  /* Renovar VISÍVEL: o botão de renovação por QR vivia só dentro de
+     Configurações → "Seu plano" (e no PlanGate quando o plano expirava)
+     — o cliente tinha que adivinhar onde estava. Agora fica na barra
+     superior, em todas as páginas, sempre que logado. */
+  const [renewOpen, setRenewOpen] = useState(false);
   /** novidades do painel (sino): os 3 primeiros filmes do servidor */
   const [notifications, setNotifications] = useState<CatalogueEntry[]>([]);
   const [notifLoaded, setNotifLoaded] = useState(false);
@@ -188,6 +194,21 @@ export function Navbar() {
             >
               Entrar
             </Link>
+          )}
+
+          {/* Renovar VISÍVEL: botão na barra superior (só logado) que abre
+              o QR de renovação direto — antes só existia dentro de
+              Configurações → "Seu plano", escondido, e ninguém adivinhava
+              que estava ali. Mesmo padrão do "Baixar aplicativo": some no
+              celular e vive no menu do hambúrguer. */}
+          {panelUser && (
+            <button
+              type="button"
+              onClick={() => setRenewOpen(true)}
+              className="hidden shrink-0 items-center rounded-full btn-neon px-4 py-2 text-[13px] font-bold whitespace-nowrap transition md:flex"
+            >
+              Renovar
+            </button>
           )}
 
           {/* tudo19: botão "Baixar aplicativo" VISÍVEL na barra superior
@@ -579,6 +600,20 @@ export function Navbar() {
               <DownloadIcon width={16} height={16} />
               Baixar aplicativo
             </a>
+            {/* Renovar VISÍVEL no celular: no menu do hambúrguer (a barra
+                não cabe o botão), abre o QR de renovação direto. */}
+            {panelUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenu(null);
+                  setRenewOpen(true);
+                }}
+                className="mt-1 flex w-full items-center justify-center rounded-md btn-neon px-3 py-2.5 text-[15px] font-bold transition"
+              >
+                Renovar
+              </button>
+            )}
             {support && (
               <button
                 type="button"
@@ -595,6 +630,9 @@ export function Navbar() {
         )}
       </AnimatePresence>
       </header>
+      {/* Renovar VISÍVEL: o modal do QR vive aqui (barra superior) para o
+          botão "Renovar" abrir de qualquer página. */}
+      <RenewQrModal open={renewOpen} onClose={() => setRenewOpen(false)} />
     </>
   );
 }
