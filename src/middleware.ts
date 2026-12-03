@@ -110,5 +110,9 @@ export const config = {
        está deslogado, e o guard acima redirecionaria /login → /app/login
        em loop (o Traefik tira o /app e o Next volta a ver /login). */
     "/planos/:path*",
+    /* tudoPix: a página dedicada de pagamento também é protegida (só
+       entra logado) e precisa do header x-nf-tv na carga fria com ?tv=1,
+       como /planos. */
+    "/pagamento/:path*",
   ],
 };
