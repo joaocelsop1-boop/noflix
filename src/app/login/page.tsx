@@ -87,6 +87,14 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search);
     const tvSuffix = params.get("tv") === "1" ? "tv=1" : "";
     const plano = params.get("plano");
+    /* tudoRenovarQR: ?dest=planos (QR de renovação) volta para os planos
+       após entrar — whitelist: só "planos" é aceito, nunca URL externa. */
+    if (params.get("dest") === "planos") {
+      const dest = plano
+        ? appUrl(`/planos?plano=${encodeURIComponent(plano)}`)
+        : appUrl("/planos");
+      return tvSuffix ? `${dest}${plano ? "&" : "?"}${tvSuffix}` : dest;
+    }
     if (plano) {
       const dest = appUrl(`/planos?plano=${encodeURIComponent(plano)}`);
       return tvSuffix ? `${dest}&${tvSuffix}` : dest;
@@ -99,6 +107,15 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("session") === "ended") {
       setSessionNotice(true);
+    }
+    /* tudoRenovarQR: ?email= (QR de renovação) pré-preenche o e-mail —
+       quem renova já tem conta, então o formulário abre em "Entrar" (o
+       e-mail vence o ?plano=, que é para conta nova do site de vendas). */
+    const emailParam = (params.get("email") ?? "").trim();
+    if (emailParam && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailParam)) {
+      setEmail(emailParam);
+      setMode("login");
+      return;
     }
     const plano = params.get("plano");
     if (plano) {

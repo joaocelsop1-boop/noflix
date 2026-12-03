@@ -41,7 +41,15 @@ export default function PlanosPage() {
     void fetchPanelMe().then((me) => {
       if (!alive) return;
       if (!me?.loggedIn) {
-        router.replace(appUrl("/login"));
+        /* tudoRenovarQR: quem veio pelo QR (?email=) cai no /login com o
+           e-mail pré-preenchido e volta para os planos após entrar — o
+           ?email= é aceito aqui e repassado, não perdido no redirect. */
+        const q = new URLSearchParams(window.location.search);
+        const emailParam = (q.get("email") ?? "").trim();
+        const dest = emailParam
+          ? `/login?email=${encodeURIComponent(emailParam)}&dest=planos`
+          : "/login";
+        router.replace(appUrl(dest));
         return;
       }
       setChecking(false);

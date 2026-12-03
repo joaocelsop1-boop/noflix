@@ -7,6 +7,7 @@ import { ProfileAvatar } from "@/components/avatar";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { DeveloperPanel } from "@/components/developer-panel";
+import { RenewQrModal } from "@/components/renew-qr-modal";
 import { ensureDefaultProfile, useStore } from "@/components/store";
 import { usePanelMe } from "@/lib/use-panel-me";
 import { formatDateBR } from "@/lib/panel";
@@ -310,6 +311,10 @@ function PlanPanel() {
   const { me, loading } = usePanelMe();
   const user = me?.loggedIn ? me.user : null;
   const screens = me?.plan?.screens ?? 1;
+  /* tudoRenovarQR: o botão abre o QR de renovação (escaneia com o
+     celular e cai nos planos com o e-mail já preenchido) — na TV o
+     "Ver planos" abria o site no navegador, que muitas TVs não têm. */
+  const [renewOpen, setRenewOpen] = useState(false);
   return (
     <Panel title="Seu plano" hint="Plano ativo no painel CinePlus.">
       {/* tudo52 (menor b): enquanto o `me` carrega, `user` é null e a tela
@@ -335,12 +340,22 @@ function PlanPanel() {
               <span className="font-semibold text-white">{formatDateBR(user.expires_at)}</span>
             </p>
           )}
-          <Link
-            href={appUrl("/planos")}
-            className="mt-2 inline-block rounded-md btn-neon px-4 py-2 text-[12.5px] font-bold transition"
-          >
-            Ver planos
-          </Link>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRenewOpen(true)}
+              className="rounded-md btn-neon px-4 py-2 text-[12.5px] font-bold transition"
+            >
+              Renovar pelo celular
+            </button>
+            <Link
+              href={appUrl("/planos")}
+              className="rounded-md border border-white/25 px-4 py-2 text-[12.5px] font-semibold text-white/85 transition hover:border-white/60 hover:text-white"
+            >
+              Ver planos
+            </Link>
+          </div>
+          <RenewQrModal open={renewOpen} onClose={() => setRenewOpen(false)} />
         </div>
       ) : (
         <p className="text-[13px] text-white/55">

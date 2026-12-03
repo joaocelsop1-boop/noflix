@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiUrl, appUrl } from "@/lib/paths";
+import { RenewQrModal } from "@/components/renew-qr-modal";
 
 type MacRow = { mac: string; expireDate: string; active: boolean };
 
@@ -54,6 +55,10 @@ export function ActivateTvScreen() {
   const [mac, setMac] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  /* tudoRenovarQR: abre o QR de renovação (escaneia com o celular e cai
+     nos planos com o e-mail já preenchido) — na TV o "Ver planos" abria
+     o site no navegador, que muitas TVs não têm. */
+  const [renewOpen, setRenewOpen] = useState(false);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -181,12 +186,22 @@ export function ActivateTvScreen() {
               Seu plano está vencido ou inativo. Renove o plano para ativar
               a TV.
             </p>
-            <Link
-              href={appUrl("/planos")}
-              className="mt-3 inline-flex rounded-full btn-neon px-5 py-2 text-[14px] font-bold"
-            >
-              Ver planos
-            </Link>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRenewOpen(true)}
+                className="inline-flex rounded-full btn-neon px-5 py-2 text-[14px] font-bold"
+              >
+                Renovar pelo celular
+              </button>
+              <Link
+                href={appUrl("/planos")}
+                className="inline-flex rounded-full border border-white/25 px-5 py-2 text-[14px] font-semibold text-white/85 transition hover:border-white/60 hover:text-white"
+              >
+                Ver planos
+              </Link>
+            </div>
+            <RenewQrModal open={renewOpen} onClose={() => setRenewOpen(false)} />
           </div>
         )}
 
