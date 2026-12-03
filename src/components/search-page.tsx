@@ -138,7 +138,7 @@ export function SearchPage() {
             <button
               type="button"
               onClick={() => router.refresh()}
-              className="mt-4 rounded-md bg-[#e50914] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#f6121f]"
+              className="mt-4 rounded-md bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-5 py-2.5 text-sm font-bold text-[#07080f] transition hover:brightness-110"
             >
               Tentar novamente
             </button>

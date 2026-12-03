@@ -698,7 +698,7 @@ export function PanelPosterCard({
         onPointerCancel={onCardPointerCancel}
         onClick={onCardClick}
         className={cn(
-          "group relative block w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
+          "group relative block w-full overflow-hidden rounded-lg bg-[#0f1220] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
           "aspect-[2/3] hover:z-10 hover:scale-[1.05] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]",
         )}
       >
@@ -719,7 +719,7 @@ export function PanelPosterCard({
              o cartão continuar útil em vez de parecer quebrado. Não há
              pôster inventado: quando o TMDB resolve depois, a capa entra
              (o useEffect reseta `broken` quando `img` muda). */
-          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#2a2a2a] to-[#111] p-2 text-center">
+          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#1b2036] to-[#07080f] p-2 text-center">
             <span>
               {/* tudo51 (K5): o NOME manda no fallback, não a inicial — era
                   44px de letra vs 11px de nome e o cartão parecia "só uma
@@ -750,7 +750,7 @@ export function PanelPosterCard({
         {/* tudo26: barra de progresso (Netflix) — sempre visível quando há progresso */}
         {pct !== undefined && (
           <span className="absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/30">
-            <span className="block h-full bg-[#e50914]" style={{ width: `${Math.round(pct * 100)}%` }} />
+            <span className="block h-full bg-[#22e6ff]" style={{ width: `${Math.round(pct * 100)}%` }} />
           </span>
         )}
       </button>
@@ -803,7 +803,7 @@ export function PanelPosterCard({
                 data-tv-no-focus
                 onBlur={onPreviewBlur}
                 style={{ left: preview.left, top: preview.top, width: preview.width }}
-                className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
+                className="fixed z-[60] overflow-hidden rounded-md bg-[#0f1220] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
               >
                 <button
                   type="button"
@@ -824,9 +824,9 @@ export function PanelPosterCard({
                       className="absolute inset-0 h-full w-full object-cover"
                     />
                   ) : (
-                    <span className="absolute inset-0 bg-gradient-to-br from-[#2a2a2a] to-[#111]" />
+                    <span className="absolute inset-0 bg-gradient-to-br from-[#1b2036] to-[#07080f]" />
                   )}
-                  <span className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/25 to-transparent" />
+                  <span className="absolute inset-0 bg-gradient-to-t from-[#0f1220] via-[#0f1220]/25 to-transparent" />
                   <span className="relative flex h-full w-full items-end p-3">
                     <span className="block">
                       <span className="block font-display text-[19px] leading-tight tracking-wide text-white">
@@ -949,7 +949,7 @@ function PanelRow({
   return (
     <section data-tv-row={id} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#f2f4ff] transition-colors hover:text-white md:text-[21px]">
           {title}
         </h2>
         {hint && (
@@ -960,7 +960,7 @@ function PanelRow({
         <Link
           href={href}
           data-tv-explore
-          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
+          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
           <ChevronRightIcon width={14} height={14} />
@@ -1001,7 +1001,7 @@ function PanelTop10Row({
   return (
     <section data-tv-row={title} className="row-shell nf-top10 nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#f2f4ff] transition-colors hover:text-white md:text-[21px]">
           {title}
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -1010,7 +1010,7 @@ function PanelTop10Row({
         <Link
           href={href}
           data-tv-explore
-          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
+          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
           <ChevronRightIcon width={14} height={14} />
@@ -1137,7 +1137,7 @@ function PanelContinueCard({
         onPointerUp={onCardPointerUp}
         onPointerCancel={onCardPointerCancel}
         onClick={onCardClick}
-        className="group relative block aspect-video w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform hover:z-10 hover:scale-[1.03] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]"
+        className="group relative block aspect-video w-full overflow-hidden rounded-lg bg-[#0f1220] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform hover:z-10 hover:scale-[1.03] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]"
       >
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -1149,14 +1149,14 @@ function PanelContinueCard({
             className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
           />
         ) : (
-          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#2a2a2a] to-[#111] p-2 text-center">
+          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#1b2036] to-[#07080f] p-2 text-center">
             <span className="text-[14px] font-bold leading-tight text-white">{displayName}</span>
           </span>
         )}
         <span className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/80 to-transparent" />
         {pct !== undefined && (
           <span className="absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/30">
-            <span className="block h-full bg-[#e50914]" style={{ width: `${Math.round(pct * 100)}%` }} />
+            <span className="block h-full bg-[#22e6ff]" style={{ width: `${Math.round(pct * 100)}%` }} />
           </span>
         )}
       </button>
@@ -1217,7 +1217,7 @@ function PanelContinueRow() {
   return (
     <section data-tv-row="Continuar assistindo" className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#f2f4ff] transition-colors hover:text-white md:text-[21px]">
           Continuar assistindo
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -1571,18 +1571,18 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             className="absolute inset-0 h-full w-full object-cover"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#07080f] via-[#07080f]/25 to-transparent" />
         {/* tudoTV4: o gradiente 100% opaco apagava a metade esquerda da
             arte (na TV e no celular — ex. Resident Evil). Suavizado: a
             arte continua visível por baixo do texto. */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#07080f]/80 via-[#07080f]/30 to-transparent" />
         <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
         {/* tudoMineTV2: pôster vertical do título focado, igual ao MineTV. */}
         <HeroPoster poster={focusedMeta?.poster ?? focusedEntry?.poster} />
         <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
           <div key={`focused-copy-${focusedTitle.key ?? focusedTitle.title}`} className="max-w-[640px]">
             <div className="mb-2 md:mb-3">
-              <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+              <span className="rounded-sm bg-[#ff2bd6] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
                 {focusedTitle.kind === "series" ? "Série" : "Filme"}
               </span>
             </div>
@@ -1608,10 +1608,10 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
               <button
                 type="button"
                 onClick={openFocusedDetail}
-                className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
+                className="focus-brand flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[15px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition duration-200 hover:brightness-110 active:scale-[0.98]"
               >
                 <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                  <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                  <PlayIcon width={12} height={12} className="text-[#07080f]" />
                 </span>
                 Assistir Agora
               </button>
@@ -1647,9 +1647,9 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#07080f] via-[#07080f]/25 to-transparent" />
       {/* tudoTV4: idem herói focado — gradiente suavizado, arte visível. */}
-      <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/30 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#07080f]/80 via-[#07080f]/30 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
       {/* tudoMineTV2: pôster vertical do destaque, igual ao MineTV. */}
@@ -1663,7 +1663,7 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
       <div className="absolute inset-x-0 bottom-[18%] top-24 z-10 flex flex-col items-start justify-end overflow-hidden px-4 md:bottom-[21%] md:top-28 md:px-12">
         <div key={`copy-${active.key}`} className="max-w-[640px]">
           <div className="mb-2 md:mb-3">
-            <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+            <span className="rounded-sm bg-[#ff2bd6] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
               {active.kind === "series" ? "Série" : "Filme"}
             </span>
           </div>
@@ -1723,10 +1723,10 @@ function PanelHero({ entries }: { entries: CatalogueEntry[] }) {
             <button
               type="button"
               onClick={() => openPanel(active)}
-              className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
+              className="focus-brand flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[15px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition duration-200 hover:brightness-110 active:scale-[0.98]"
             >
               <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                <PlayIcon width={12} height={12} className="text-[#07080f]" />
               </span>
               Assistir Agora
             </button>

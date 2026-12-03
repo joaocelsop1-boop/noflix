@@ -31,7 +31,7 @@ export function Row({ row, priority = false }: { row: RowType; priority?: boolea
   return (
     <section data-tv-row={row.title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] transition-colors hover:text-white md:text-[21px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#f2f4ff] transition-colors hover:text-white md:text-[21px]">
           {row.title}
         </h2>
         {row.hint && (
@@ -42,7 +42,7 @@ export function Row({ row, priority = false }: { row: RowType; priority?: boolea
         <Link
           href={row.ranked ? appUrl("/new-popular") : appUrl("/browse")}
           data-tv-explore
-          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#54b9c5] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
+          className="ml-auto flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#22e6ff] opacity-0 transition-all duration-300 group-hover/row:opacity-100"
         >
           Explorar tudo
           <ChevronRightIcon width={14} height={14} />
@@ -90,7 +90,7 @@ export function ContinueRow({
   return (
     <section data-tv-row={title} className="row-shell nf-rise group/row relative py-3 md:py-4">
       <div className="mb-2 flex items-baseline gap-3 px-4 md:px-12">
-        <h2 className="text-[17px] font-semibold tracking-wide text-[#e5e5e5] md:text-[21px]">
+        <h2 className="text-[17px] font-semibold tracking-wide text-[#f2f4ff] md:text-[21px]">
           {title}
         </h2>
         <span className="hidden text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">
@@ -312,7 +312,7 @@ export function PosterCard({
         onPointerCancel={onCardPointerCancel}
         onClick={onCardClick}
         className={cn(
-          "group relative block shrink-0 snap-start overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
+          "group relative block shrink-0 snap-start overflow-hidden rounded-lg bg-[#0f1220] text-left ring-1 ring-white/5 transition-[transform,box-shadow,ring] duration-300 will-change-transform",
           "w-[var(--nf-card-w,186px)]",
           "aspect-[2/3] hover:z-10 hover:scale-[1.05] hover:ring-white/30 hover:shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)]",
         )}
@@ -326,7 +326,7 @@ export function PosterCard({
         />
 
         {title.badge && (
-          <span className="absolute left-1.5 top-1.5 rounded-sm bg-netflix-red px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white shadow">
+          <span className="absolute left-1.5 top-1.5 rounded-sm bg-[#ff2bd6] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-white shadow">
             {title.badge}
           </span>
         )}
@@ -406,7 +406,7 @@ export function PosterCard({
                 data-tv-preview
                 data-tv-no-focus
                 style={{ left: preview.left, top: preview.top, width: preview.width }}
-                className="fixed z-[60] overflow-hidden rounded-md bg-[#181818] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
+                className="fixed z-[60] overflow-hidden rounded-md bg-[#0f1220] shadow-[0_26px_60px_-10px_rgba(0,0,0,0.95)] ring-1 ring-white/10"
               >
                 <button
                   type="button"
@@ -434,14 +434,14 @@ export function PosterCard({
                       sizes="360px"
                     />
                   </span>
-                  <span className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/25 to-transparent" />
+                  <span className="absolute inset-0 bg-gradient-to-t from-[#0f1220] via-[#0f1220]/25 to-transparent" />
                   <span className="relative flex h-full w-full items-end p-3">
                     <span className="block">
                       <span className="block font-display text-[19px] leading-tight tracking-wide text-white">
                         {title.name}
                       </span>
                       <span className="mt-1 flex items-center gap-2 text-[10.5px] text-white/70">
-                        <span className="font-semibold text-[#46d369]">{title.match}% Match</span>
+                        <span className="font-semibold text-[#25d366]">{title.match}% Match</span>
                         <span className="rounded border border-white/40 px-1 text-[9px]">
                           {title.maturity}
                         </span>
@@ -542,7 +542,7 @@ export function PosterTile({ title, className }: { title: Title; className?: str
       type="button"
       onClick={() => openTitle(title.slug)}
       className={cn(
-        "group relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-[#222] text-left ring-1 ring-white/5 transition duration-300 will-change-transform hover:z-10 hover:scale-[1.03] hover:ring-white/40",
+        "group relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-[#0f1220] text-left ring-1 ring-white/5 transition duration-300 will-change-transform hover:z-10 hover:scale-[1.03] hover:ring-white/40",
         className,
       )}
     >

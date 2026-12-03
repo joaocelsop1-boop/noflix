@@ -197,7 +197,7 @@ export function DeveloperPanel() {
               className={cn(
                 "inline-block h-2.5 w-2.5 rounded-full",
                 health === "operational"
-                  ? "bg-[#46d369]"
+                  ? "bg-[#25d366]"
                   : health === "degraded"
                     ? "bg-[#f5c518]"
                     : "bg-[#ff5c5c]",
@@ -229,7 +229,7 @@ export function DeveloperPanel() {
             <span
               className={cn(
                 "h-2.5 w-2.5 shrink-0 rounded-full",
-                check.status === "ok" && "bg-[#46d369]",
+                check.status === "ok" && "bg-[#25d366]",
                 check.status === "warn" && "bg-[#f5c518]",
                 check.status === "down" && "bg-[#ff5c5c]",
                 check.status === "checking" && "animate-pulse bg-white/40",

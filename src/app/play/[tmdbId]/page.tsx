@@ -225,7 +225,7 @@ export default async function PlayPage({
       overview: meta?.overview ?? panelPlot ?? "",
       creator: "CinePlus",
       cast: [],
-      accent: "#e50914",
+      accent: "#22e6ff",
       format: panelType === "live" ? "Ao vivo" : panelType === "series" ? "Séries" : "Filme",
       runtime: meta?.runtime ?? panelDuration,
     };

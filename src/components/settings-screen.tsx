@@ -190,7 +190,7 @@ function ProfilesPanel() {
                     className={cn(
                       "h-7 w-7 rounded-full transition",
                       profile.accent === colour.value
-                        ? "ring-2 ring-white ring-offset-2 ring-offset-[#141414]"
+                        ? "ring-2 ring-white ring-offset-2 ring-offset-[#07080f]"
                         : "hover:scale-110",
                     )}
                     style={{ background: colour.value }}
@@ -372,7 +372,7 @@ function AppearancePanel() {
               className={cn(
                 "h-9 w-9 rounded-full transition",
                 settings.accent === colour.value
-                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#141414]"
+                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#07080f]"
                   : "hover:scale-105",
               )}
               style={{ background: colour.value }}
@@ -467,7 +467,7 @@ function AppearancePanel() {
                 className={cn(
                   "h-8 w-8 rounded-full transition",
                   profile.accent === colour.value
-                    ? "ring-2 ring-white ring-offset-2 ring-offset-[#141414]"
+                    ? "ring-2 ring-white ring-offset-2 ring-offset-[#07080f]"
                     : "hover:scale-105",
                 )}
                 style={{ background: colour.value }}

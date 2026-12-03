@@ -75,7 +75,7 @@ function SupportFloat() {
         />
       )}
       {menuOpen && (
-        <div className="fixed bottom-20 right-4 z-[130] w-60 rounded-2xl border border-white/10 bg-[#141414]/98 p-2 shadow-2xl backdrop-blur-xl md:bottom-24 md:right-5">
+        <div className="fixed bottom-20 right-4 z-[130] w-60 rounded-2xl border border-white/10 bg-[#0f1220]/98 p-2 shadow-2xl backdrop-blur-xl md:bottom-24 md:right-5">
           <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40">
             Falar com o suporte
           </p>
@@ -108,7 +108,7 @@ function SupportFloat() {
         aria-label={menuOpen ? "Fechar menu de suporte" : "Falar com o suporte"}
         aria-expanded={menuOpen}
         title="Falar com o suporte"
-        className="fixed bottom-4 right-4 z-[130] flex h-12 items-center gap-2 rounded-full bg-[#e50914] px-4 text-[14px] font-bold text-white shadow-2xl transition-transform hover:scale-105 md:bottom-5 md:right-5 md:h-14 md:px-5"
+        className="fixed bottom-4 right-4 z-[130] flex h-12 items-center gap-2 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-4 text-[14px] font-bold text-[#07080f] shadow-2xl transition-transform hover:scale-105 md:bottom-5 md:right-5 md:h-14 md:px-5"
       >
         {menuOpen ? <CloseIcon width={24} height={24} /> : <ChatIcon width={26} height={26} />}
         <span>Suporte</span>

@@ -44,7 +44,7 @@ export function Sidebar() {
   const support = supportUrl(me?.support?.whatsapp, me?.support?.telegram);
 
   return (
-    <aside className="nf-sidebar fixed bottom-5 left-5 top-5 z-40 hidden w-[216px] flex-col rounded-2xl border border-white/10 bg-[#0f1220] shadow-[0_16px_40px_rgba(0,0,0,0.55)] lg:flex">
+    <aside className="nf-sidebar fixed bottom-5 left-5 top-5 z-40 hidden w-[216px] flex-col rounded-2xl border border-[#222842] bg-[#0f1220] shadow-[0_16px_40px_rgba(0,0,0,0.55)] lg:flex">
       <div className="flex h-[68px] shrink-0 items-center px-5">
         <Wordmark className="text-[24px]" />
       </div>
@@ -70,7 +70,7 @@ export function Sidebar() {
               className={cn(
                 "rounded-md px-3 py-2.5 text-[15px] transition",
                 active
-                  ? "bg-white/10 font-semibold text-white"
+                  ? "bg-[#22e6ff]/10 font-semibold text-[#22e6ff]"
                   : "text-white/75 hover:bg-white/5 hover:text-white",
               )}
             >
@@ -80,12 +80,12 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="mt-auto border-t border-white/10 p-3">
+      <div className="mt-auto border-t border-[#222842] p-3">
         {panelUser ? (
           <div className="mb-2 flex items-center gap-3 rounded-md px-2 py-2">
             <ProfileAvatar
               avatar={hydrated && profile ? profile.avatar : "robot"}
-              accent={hydrated && profile ? profile.accent : "#e50914"}
+              accent={hydrated && profile ? profile.accent : "#22e6ff"}
               rounded="rounded"
               className="h-9 w-9 shrink-0"
               kids={hydrated && profile?.kids}

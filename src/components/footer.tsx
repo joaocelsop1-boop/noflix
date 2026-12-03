@@ -87,7 +87,7 @@ export function Footer() {
      botão, sem ser coberto por ele. */
   const supportIsWhatsApp = Boolean(support?.includes("wa.me"));
   return (
-    <footer className="mt-10 border-t border-white/5 bg-[#0a0d18] px-4 pb-28 pt-10 text-[13px] text-[#808080] md:px-12">
+    <footer className="mt-10 border-t border-white/5 bg-[#07080f] px-4 pb-28 pt-10 text-[13px] text-[#8a90b0] md:px-12">
       <div className="mx-auto max-w-[1100px]">
         <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
           <div>
@@ -102,7 +102,7 @@ export function Footer() {
               href={appUrl("/cineplus.apk")}
               download
               data-tv-hide
-              className="flex items-center gap-2 rounded-full bg-[#e50914] px-5 py-2.5 text-[13px] font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.4)] transition hover:bg-[#f6121f]"
+              className="flex items-center gap-2 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-5 py-2.5 text-[13px] font-bold text-[#07080f] shadow-[0_8px_24px_rgba(34,230,255,0.35)] transition hover:brightness-110"
             >
               Baixar aplicativo
             </a>

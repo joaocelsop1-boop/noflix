@@ -405,10 +405,10 @@ export default function LoginPage() {
           menor no celular estreito. */}
       <div
         data-tv-scope
-        className="tv-login-card mt-8 w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-5 shadow-2xl sm:p-6 md:p-8"
+        className="tv-login-card mt-8 w-full max-w-md rounded-[18px] border border-[#222842] bg-[#0f1220] p-[26px] shadow-2xl"
       >
         {planFromSite && (
-          <div className="mb-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-4 py-3 text-center text-[14px] leading-relaxed text-white/90">
+          <div className="mb-6 rounded-full bg-[#ff2bd6] px-4 py-2 text-center text-[13px] font-bold leading-relaxed text-white">
             Plano escolhido: <b>{planFromSite}</b>
             <span className="block text-[12px] text-white/60">Crie sua conta para continuar e pagar via Pix.</span>
           </div>
@@ -448,7 +448,7 @@ export default function LoginPage() {
         </div>
 
         {sessionNotice && (
-          <div className="mt-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-4 py-3 text-[13px] leading-relaxed text-white/85">
+          <div className="mt-6 rounded-md border border-[#ff6b6b]/40 bg-[#ff6b6b]/10 px-4 py-3 text-[13px] leading-relaxed text-white/85">
             Sua sessão foi encerrada porque você entrou em outro aparelho. Entre
             novamente para continuar assistindo.
           </div>
@@ -467,7 +467,7 @@ export default function LoginPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Seu nome"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-xl border border-[#222842] bg-[#07080f] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#22e6ff]"
               />
             </label>
           )}
@@ -483,7 +483,7 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="voce@email.com"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-xl border border-[#222842] bg-[#07080f] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#22e6ff]"
             />
           </label>
 
@@ -499,7 +499,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+              className="mt-1.5 w-full rounded-xl border border-[#222842] bg-[#07080f] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#22e6ff]"
             />
           </label>
 
@@ -514,13 +514,13 @@ export default function LoginPage() {
                 value={whatsapp}
                 onChange={(e) => setWhatsapp(e.target.value)}
                 placeholder="(00) 00000-0000"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#e50914]"
+                className="mt-1.5 w-full rounded-xl border border-[#222842] bg-[#07080f] px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/30 focus:border-[#22e6ff]"
               />
             </label>
           )}
 
           {error && (
-            <p role="alert" className="rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-3 py-2 text-sm text-[#ff9ecf]">
+            <p role="alert" className="rounded-md border border-[#ff6b6b]/40 bg-[#ff6b6b]/10 px-3 py-2 text-sm text-[#ff6b6b]">
               {error}
             </p>
           )}
@@ -532,7 +532,7 @@ export default function LoginPage() {
             type="submit"
             disabled={busy}
             data-tv-primary
-            className="w-full rounded-lg btn-neon py-2.5 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(229,9,20,0.55)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#e50914]/60 disabled:opacity-60"
+            className="w-full rounded-lg btn-neon py-2.5 text-base font-extrabold tracking-wide shadow-[0_0_32px_rgba(34,230,255,0.35)] transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#22e6ff]/60 disabled:opacity-60"
           >
             {busy ? "Aguarde…" : mode === "login" ? "Entrar e assistir →" : "Criar conta e assistir →"}
           </button>
@@ -567,7 +567,7 @@ export default function LoginPage() {
           do cartão de login — o .support-qr fixo só aparece a partir de
           md. Mesmo QR, mesma frase, visível antes de entrar. */}
       {waHelpUrl && supportQr && (
-        <aside aria-label="Ajuda e suporte" className="mt-5 flex items-center gap-3 rounded-2xl border border-white/10 bg-[#0f1220]/90 p-3 md:hidden">
+        <aside aria-label="Ajuda e suporte" className="mt-5 flex items-center gap-3 rounded-2xl border border-[#222842] bg-[#0f1220]/90 p-3 md:hidden">
           <span className="shrink-0 rounded-[10px] bg-white p-1.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

@@ -69,7 +69,7 @@ export function BrowseGrid({
             {subheading && <p className="mt-3 max-w-[620px] text-sm text-white/55">{subheading}</p>}
           </header>
 
-          <div className="sticky top-[68px] z-30 -mx-4 mb-6 border-y border-white/5 bg-[#141414]/92 px-4 py-3 backdrop-blur-md md:-mx-12 md:px-12">
+          <div className="sticky top-[68px] z-30 -mx-4 mb-6 border-y border-white/5 bg-[#0f1220]/92 px-4 py-3 backdrop-blur-md md:-mx-12 md:px-12">
             <div className="flex flex-col gap-3 md:flex-row md:items-center">
               {/* tudoMineTV3 (item 7): a fileira de pílulas É rolável por
                   toque/swipe — overflow-x-auto nativo (o teste do
@@ -164,7 +164,7 @@ export function BrowseGrid({
                   setGenre("all");
                   setQuery("");
                 }}
-                className="mt-3 text-xs font-semibold text-[#54b9c5] hover:underline"
+                className="mt-3 text-xs font-semibold text-[#22e6ff] hover:underline"
               >
                 Clear filters
               </button>

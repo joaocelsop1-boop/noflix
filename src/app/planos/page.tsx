@@ -223,7 +223,7 @@ export default function PlanosPage() {
   if (checking) {
     return (
       <main className="grid min-h-screen place-items-center bg-black">
-        <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/25 border-t-[#e50914]" />
+        <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/25 border-t-[#22e6ff]" />
       </main>
     );
   }
@@ -233,7 +233,7 @@ export default function PlanosPage() {
       <Navbar />
       <main className="min-h-screen bg-[#07080f] pb-16 pt-24 md:pt-28">
         <div className="mx-auto max-w-[1100px] px-4 md:px-12">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#e50914]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#ff2bd6]">
             CinePlus · Planos
           </p>
           <h1 className="mt-1 font-display text-[clamp(1.6rem,4vw,2.6rem)] leading-none text-white">
@@ -245,7 +245,7 @@ export default function PlanosPage() {
           </p>
 
           {loadError && (
-            <p role="alert" className="mt-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-3 py-2 text-sm text-[#ff9ecf]">
+            <p role="alert" className="mt-6 rounded-md border border-[#ff6b6b]/40 bg-[#ff6b6b]/10 px-3 py-2 text-sm text-[#ff6b6b]">
               {loadError}
             </p>
           )}
@@ -270,7 +270,7 @@ export default function PlanosPage() {
                   setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2"));
                 }}
                 placeholder="000.000.000-00"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-[#e50914] focus:outline-none"
+                className="mt-1.5 w-full rounded-md border border-white/15 bg-black/60 px-3 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-[#22e6ff] focus:outline-none"
               />
               <p className="mt-1.5 text-left text-xs text-white/45">{paymentGateway === "nupay" ? "O NuPay exige o CPF de quem paga. O pagamento é autorizado no app do Nubank e o plano libera sozinho." : "O PicPay exige o CPF de quem paga. O pagamento é feito no app PicPay e o plano libera sozinho."}</p>
             </div>
@@ -286,24 +286,24 @@ export default function PlanosPage() {
                   key={plan.id}
                   data-plan-id={plan.id}
                   className={cn(
-                    "relative flex flex-col rounded-xl border bg-[#0f1220] p-6",
-                    recommended ? "border-[#e50914] shadow-[0_0_40px_rgba(229,9,20,0.25)]" : "border-white/10",
-                    selected && "ring-2 ring-[#e50914]",
-                    preselected && !selected && "ring-2 ring-[#e50914]/60",
+                    "relative flex flex-col rounded-[18px] border bg-[#0f1220] p-6",
+                    recommended ? "border-[#ff2bd6] shadow-[0_0_30px_rgba(255,43,214,0.25)]" : "border-[#222842]",
+                    selected && "ring-2 ring-[#22e6ff]",
+                    preselected && !selected && "ring-2 ring-[#22e6ff]/60",
                   )}
                 >
                   {recommended && (
-                    <span className="absolute -top-3 left-6 rounded-full bg-[#e50914] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white">
+                    <span className="absolute -top-3 left-6 rounded-full bg-[#ff2bd6] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white">
                       Recomendado
                     </span>
                   )}
                   {preselected && !recommended && (
-                    <span className="absolute -top-3 left-6 rounded-full bg-[#e50914] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white">
+                    <span className="absolute -top-3 left-6 rounded-full bg-[#ff2bd6] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white">
                       Selecionado
                     </span>
                   )}
                   <h2 className="text-lg font-bold text-white">{plan.name}</h2>
-                  <p className="mt-3 text-3xl font-bold text-white">{formatBRL(plan.price)}</p>
+                  <p className="mt-3 font-display text-[40px] leading-none text-white">{formatBRL(plan.price)}</p>
                   <p className="mt-1 text-[13px] text-white/50">
                     {plan.duration_days} dia{plan.duration_days === 1 ? "" : "s"} de acesso
                     {/* tudo51 (B5): nº de telas do plano (plan.screens do
@@ -318,7 +318,7 @@ export default function PlanosPage() {
                       "mt-6 w-full rounded-md py-2.5 text-sm font-bold transition disabled:opacity-60",
                       recommended
                         ? "btn-neon"
-                        : "bg-white text-black hover:bg-white/85",
+                        : "bg-[#1b2036] text-[#f2f4ff] hover:bg-[#222842]",
                     )}
                   >
                     {ordering === plan.id ? ((paymentGateway === "nupay" || paymentGateway === "picpay") ? "Gerando pagamento…" : "Gerando Pix…") : selected ? "Gerar novo Pix" : "Assinar"}
@@ -329,14 +329,14 @@ export default function PlanosPage() {
           </div>
 
           {orderError && (
-            <p role="alert" className="mt-6 rounded-md border border-[#e50914]/40 bg-[#e50914]/10 px-3 py-2 text-sm text-[#ff9ecf]">
+            <p role="alert" className="mt-6 rounded-md border border-[#ff6b6b]/40 bg-[#ff6b6b]/10 px-3 py-2 text-sm text-[#ff6b6b]">
               {orderError}
             </p>
           )}
 
           {/* Pix do pedido */}
           {order?.ok && !approved && (
-            <section className="mx-auto mt-10 max-w-lg rounded-xl border border-white/10 bg-[#0f1220] p-6 text-center">
+            <section className="mx-auto mt-10 max-w-lg rounded-[18px] border border-[#222842] bg-[#0f1220] p-6 text-center">
               <h2 className="text-lg font-bold text-white">{isNuPay ? "Pague com NuPay para liberar" : isPicPay ? "Pague com PicPay para liberar" : "Pague com Pix para liberar"}</h2>
               <p className="mt-1 text-sm text-white/55">
                 {orderPlan?.name} ·{" "}
@@ -490,8 +490,8 @@ export default function PlanosPage() {
 
           {/* liberado */}
           {approved && (
-            <section className="mx-auto mt-10 max-w-lg rounded-xl border border-[#46d369]/40 bg-[#46d369]/10 p-6 text-center">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#46d369]">
+            <section className="mx-auto mt-10 max-w-lg rounded-xl border border-[#25d366]/40 bg-[#25d366]/10 p-6 text-center">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#25d366]">
                 Pagamento confirmado
               </p>
               <h2 className="mt-2 text-2xl font-bold text-white">PLANO LIBERADO!</h2>

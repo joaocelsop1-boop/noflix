@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
 @theme {
-  --color-netflix-red: #e50914;
-  --color-netflix-red-dark: #b00610;
+  --color-netflix-red: #22e6ff;
+  --color-netflix-red-dark: #ff2bd6;
   --color-ink: #0f1220;
-  --color-ink-deep: #0d1526;
+  --color-ink-deep: #07080f;
   --color-panel: #0f1220;
   --color-panel-light: #1b2036;
   --color-muted: #8a90b0;
   --color-dim: #6b7194;
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-display: "Anton", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Barlow", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: "Bebas Neue", "Barlow", ui-sans-serif, system-ui, sans-serif;
   --ease-netflix: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -20,7 +20,7 @@
 
 html {
   scroll-behavior: smooth;
-  background-color: #0d1526;
+  background-color: #07080f;
   color-scheme: dark;
   /* tudoMineTV2: área segura inferior para o scroll-into-view (motor de
      TV e âncoras) — o conteúdo pode subir até 112px acima da borda
@@ -36,9 +36,9 @@ html {
 }
 
 body {
-  background: #0d1526;
+  background: #07080f;
   overscroll-behavior-y: none;
-  color: #fff;
+  color: #f2f4ff;
   font-family: var(--font-sans);
   font-feature-settings: "cv11", "ss01";
   overflow-x: hidden;
@@ -47,8 +47,8 @@ body {
 }
 
 ::selection {
-  background: rgba(229, 9, 20, 0.85);
-  color: #fff;
+  background: rgba(34, 230, 255, 0.35);
+  color: #07080f;
 }
 
 /* ------------------------------------------------------------------ */
@@ -67,7 +67,7 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: #0d1526;
+  background: #07080f;
 }
 ::-webkit-scrollbar-thumb {
   background: #3a3a3a;
@@ -304,34 +304,35 @@ a,
  * Theme tokens — driven by Settings → Appearance
  * ------------------------------------------------------------------ */
 :root {
-  --nf-accent: #e50914;
+  --nf-accent: #22e6ff;
   /* tudoMineTV: cartão padrão 240px (MineTV ~240–250) — 6 por linha a 1920. */
   --nf-card-w: 240px;
 }
 
 /* Neon CinePlus — mesma paleta do site de vendas (#07080f / #0f1220,
-   ciano #e50914, magenta #e50914). Só cores: nenhum layout muda. */
+   ciano #22e6ff, magenta #ff2bd6). Só cores: nenhum layout muda. */
 :root {
-  --neon-cyan: #e50914;
-  --neon-magenta: #e50914;
+  --neon-cyan: #22e6ff;
+  --neon-magenta: #ff2bd6;
   --neon-green: #25d366;
-  --neon-bg: #0d1526;
-  --neon-card: #111a2e;
-  --neon-border: #24304d;
+  --neon-bg: #07080f;
+  --neon-card: #0f1220;
+  --neon-border: #222842;
 }
 .neon-text {
-  background: linear-gradient(90deg, #ff6b7a, #e50914);
+  background: linear-gradient(90deg, #22e6ff, #ff2bd6);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 .btn-neon {
-  background: #e50914;
-  color: #fff;
-  box-shadow: 0 0 25px rgba(229, 9, 20, 0.35);
+  background: linear-gradient(90deg, #22e6ff, #ff2bd6);
+  color: #07080f;
+  box-shadow: 0 0 25px rgba(34, 230, 255, 0.35);
 }
 .btn-neon:hover {
-  box-shadow: 0 0 35px rgba(229, 9, 20, 0.5);
+  transform: translateY(-2px);
+  box-shadow: 0 0 35px rgba(255, 43, 214, 0.5);
 }
 
 [data-density="compact"] { --nf-card-w: 200px; }
@@ -392,13 +393,13 @@ html.tv-mode { font-size: 100%; --nf-card-w: 240px; scroll-padding-top: 110px; }
    do app na TV (navbar barra/menu/hambúrguer + rodapé). */
 html.tv-mode [data-tv-hide] { display: none !important; }
 
-/* Foco visível e bonito em tudo: anel vermelho consistente. */
+/* Foco visível e bonito em tudo: anel ciano consistente. */
 .tv-mode :focus-visible {
-  outline: 4px solid #e50914;
+  outline: 4px solid #22e6ff;
   outline-offset: 3px;
   border-radius: 6px;
 }
-/* Cartão focado (TV): zoom FORTE + anel duplo branco+vermelho + sombra +
+/* Cartão focado (TV): zoom FORTE + anel duplo branco+ciano + sombra +
    elevação. tudoTV5 (item 2): o anel antigo (só 4px de vermelho) sumia
    sob a prévia — restavam finas linhas nas bordas. O anel agora é duplo
    (branco por dentro, vermelho grosso por fora, com brilho) e o cartão
@@ -413,8 +414,8 @@ html.tv-mode [data-tv-hide] { display: none !important; }
   outline: none;
   box-shadow:
     0 0 0 4px #fff,
-    0 0 0 9px #e50914,
-    0 0 32px rgba(229, 9, 20, 0.55),
+    0 0 0 9px #22e6ff,
+    0 0 32px rgba(34, 230, 255, 0.55),
     0 24px 48px -8px rgba(0, 0, 0, 0.85);
 }
 /* tudoTV5 (item 2): o cartão focado nunca para meio escondido — o
@@ -442,15 +443,15 @@ html.tv-mode [data-tv-preview] {
    existir/for focado por outro caminho, mostra anel de foco forte. */
 html.tv-mode [data-tv-preview] button:focus,
 html.tv-mode [data-tv-preview] button:focus-visible {
-  outline: 4px solid #e50914;
+  outline: 4px solid #22e6ff;
   outline-offset: 2px;
-  box-shadow: 0 0 0 8px rgba(229, 9, 20, 0.45);
+  box-shadow: 0 0 0 8px rgba(34, 230, 255, 0.45);
 }
 .tv-mode [data-tv-card] + div > p { font-size: 1rem; }
 
 /* ---- Entrada estilo Netflix (splash #nf-boot) ---- */
 html.tv-mode #nf-boot {
-  background: radial-gradient(120% 90% at 50% 40%, #2a060a 0%, #000 70%);
+  background: radial-gradient(120% 90% at 50% 40%, rgba(34, 230, 255, 0.14) 0%, rgba(255, 43, 214, 0.08) 45%, #07080f 70%);
 }
 html.tv-mode .nf-boot-wall {
   opacity: 0.6;
@@ -464,7 +465,7 @@ html.tv-mode .nf-boot-word {
   font-size: clamp(48px, 9vw, 110px);
   letter-spacing: 0.32em;
   text-shadow:
-    0 0 44px rgba(229, 9, 20, 0.7),
+    0 0 44px rgba(34, 230, 255, 0.7),
     0 6px 30px rgba(0, 0, 0, 0.85);
 }
 html.tv-mode .nf-boot-bars { height: 180px; }
@@ -511,7 +512,7 @@ html.tv-mode .tv-nav-link {
 html.tv-mode .tv-nav-link[aria-current="page"] {
   color: #fff;
   font-weight: 700;
-  box-shadow: inset 0 -3px 0 #e50914;
+  box-shadow: inset 0 -3px 0 #22e6ff;
 }
 html.tv-mode header .wordmark { font-size: 1.75rem; }
 

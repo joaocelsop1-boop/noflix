@@ -166,7 +166,7 @@ export function ProfileGate({ onPick }: { onPick: (profile: Profile) => void }) 
                           className={cn(
                             "relative aspect-square overflow-hidden rounded-lg transition",
                             draft.avatar === option.id
-                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#141414]"
+                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#07080f]"
                               : "opacity-75 hover:opacity-100",
                           )}
                         >
@@ -194,7 +194,7 @@ export function ProfileGate({ onPick }: { onPick: (profile: Profile) => void }) 
                           className={cn(
                             "h-7 w-7 rounded-full transition",
                             draft.accent === colour.value
-                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#141414]"
+                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#07080f]"
                               : "opacity-85 hover:opacity-100",
                           )}
                           style={{ background: colour.value }}
@@ -438,7 +438,7 @@ export function ProfileSwatches() {
           type="button"
           aria-label={colour.label}
           onClick={() => updateProfile(profile.id, { accent: colour.value })}
-          className="h-6 w-6 rounded-full ring-offset-2 ring-offset-[#141414] transition hover:ring-2 hover:ring-white"
+          className="h-6 w-6 rounded-full ring-offset-2 ring-offset-[#07080f] transition hover:ring-2 hover:ring-white"
           style={{ background: colour.value }}
         />
       ))}

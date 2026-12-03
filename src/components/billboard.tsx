@@ -121,8 +121,8 @@ export function Billboard() {
         />
       </AnimatePresence>
 
-      <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/25 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/55 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#07080f] via-[#07080f]/25 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#07080f] via-[#07080f]/55 to-transparent" />
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 to-transparent" />
 
       {/* content — one keyed block, so backdrop and copy always agree.
@@ -144,7 +144,7 @@ export function Billboard() {
           >
             <motion.div variants={stagger} initial="hidden" animate="show">
               <motion.div variants={rise} className="mb-2 md:mb-3">
-                <span className="rounded-sm bg-[#e50914] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+                <span className="rounded-sm bg-[#ff2bd6] px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
                   {active.anime ? "Anime" : active.kind === "series" ? "Série" : "Filme"}
                 </span>
                 {active.badge && (
@@ -168,7 +168,7 @@ export function Billboard() {
                 variants={rise}
                 className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-white/85 md:mt-4"
               >
-                <span className="font-semibold text-[#46d369]">{active.match}% Match</span>
+                <span className="font-semibold text-[#25d366]">{active.match}% Match</span>
                 {active.rating ? (
                   <span className="flex items-center gap-1 font-semibold text-white">
                     <span className="text-[#ffc107]">★</span>
@@ -205,10 +205,10 @@ export function Billboard() {
                       router.push(appUrl(`/watch/${active.kind}/${active.slug}`));
                     });
                   }}
-                  className="focus-brand flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition duration-200 hover:bg-[#f6121f] active:scale-[0.98]"
+                  className="focus-brand flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[15px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition duration-200 hover:brightness-110 active:scale-[0.98]"
                 >
                   <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                    <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                    <PlayIcon width={12} height={12} className="text-[#07080f]" />
                   </span>
                   Assistir Agora
                 </button>

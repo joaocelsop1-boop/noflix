@@ -84,11 +84,11 @@ export default function LoginError({
     return (
       <main className="grid min-h-screen place-items-center bg-[#07080f] px-4">
         <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-6 text-center shadow-2xl md:p-8">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#e50914]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#ff6b6b]">
             CinePlus
           </p>
           <div
-            className="mx-auto mt-6 h-10 w-10 animate-spin rounded-full border-[3px] border-white/15 border-t-[#e50914]"
+            className="mx-auto mt-6 h-10 w-10 animate-spin rounded-full border-[3px] border-white/15 border-t-[#ff6b6b]"
             aria-hidden="true"
           />
           <h1 className="mt-5 text-xl font-bold text-white">Carregando…</h1>
@@ -106,7 +106,7 @@ export default function LoginError({
   return (
     <main className="grid min-h-screen place-items-center bg-[#07080f] px-4">
       <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#0f1220] p-6 text-center shadow-2xl md:p-8">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#e50914]">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#ff6b6b]">
           CinePlus
         </p>
         <h1 className="mt-3 text-xl font-bold text-white">

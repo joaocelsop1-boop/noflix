@@ -16,13 +16,13 @@ export default function OpengraphImage() {
           flexDirection: "column",
           justifyContent: "center",
           padding: "80px",
-          background: "linear-gradient(135deg, #1a0507 0%, #141414 45%, #0b0b0b 100%)",
+          background: "linear-gradient(135deg, #0a2e3a 0%, #07080f 45%, #1c0a1a 100%)",
           color: "#fff",
           fontFamily: "sans-serif",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-          <div style={{ width: 74, height: 8, background: "#e50914", borderRadius: 4 }} />
+          <div style={{ width: 74, height: 8, background: "#ff2bd6", borderRadius: 4 }} />
           <div style={{ fontSize: 24, letterSpacing: 10, color: "#ffffff99" }}>
             STREAMING FRONT-END
           </div>
@@ -34,7 +34,7 @@ export default function OpengraphImage() {
             fontSize: 168,
             fontWeight: 800,
             letterSpacing: -6,
-            color: "#e50914",
+            color: "#22e6ff",
             lineHeight: 1,
           }}
         >

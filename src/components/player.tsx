@@ -557,8 +557,8 @@ export function Player({
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/20" />
         <span className="absolute inset-0 grid place-items-center">
-          <span className="grid h-16 w-16 place-items-center rounded-full bg-[#e50914] shadow-[0_10px_36px_rgba(229,9,20,0.55)] transition group-hover:scale-110 group-active:scale-95 sm:h-20 sm:w-20">
-            <PlayIcon width={28} height={28} className="ml-1 text-white" />
+          <span className="grid h-16 w-16 place-items-center rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] shadow-[0_10px_36px_rgba(34,230,255,0.35)] transition group-hover:scale-110 group-active:scale-95 sm:h-20 sm:w-20">
+            <PlayIcon width={28} height={28} className="ml-1 text-[#07080f]" />
           </span>
         </span>
         <span className="absolute bottom-3 left-4 right-4 flex items-center gap-2 text-[13px] font-semibold text-white">
@@ -1735,7 +1735,7 @@ export function Player({
       {sessionEnded && (
         <div className="absolute inset-0 z-40 grid place-items-center bg-black px-6 text-center">
           <div className="max-w-md">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#e50914]">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#ff2bd6]">
               Você está assistindo · CinePlus
             </p>
             <h2 className="mt-3 text-2xl font-bold text-white md:text-3xl">
@@ -1824,7 +1824,7 @@ export function Player({
                 </div>
               ) : null}
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#e50914]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#ff2bd6]">
                   {title.kind === "series" ? "Série" : "Filme"}
                 </p>
                 <h1 className="mt-1 text-3xl font-bold leading-tight text-white md:text-[40px] md:leading-[1.1]">
@@ -1878,10 +1878,10 @@ export function Player({
                   type="button"
                   data-tv-primary="true"
                   onClick={() => setPicked(true)}
-                  className="mt-6 flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[14px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition hover:bg-[#f6121f] active:scale-[0.98]"
+                  className="mt-6 flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[14px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
                 >
                   <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                    <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                    <PlayIcon width={12} height={12} className="text-[#07080f]" />
                   </span>
                   Assistir Agora
                 </button>
@@ -1897,10 +1897,10 @@ export function Player({
                     type="button"
                     data-tv-primary="true"
                     onClick={() => pickEpisode(1, 1)}
-                    className="mt-4 flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[14px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition hover:bg-[#f6121f] active:scale-[0.98]"
+                    className="mt-4 flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[14px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
                   >
                     <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                      <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                      <PlayIcon width={12} height={12} className="text-[#07080f]" />
                     </span>
                     Assistir Agora
                   </button>
@@ -1923,10 +1923,10 @@ export function Player({
                     const first = pickerSeason?.episodes[0];
                     if (pickerSeason && first) pickEpisode(pickerSeason.number, first.number);
                   }}
-                  className="mt-6 flex items-center gap-2.5 rounded-full bg-[#e50914] px-6 py-3 text-[14px] font-bold text-white shadow-[0_8px_30px_rgba(229,9,20,0.45)] transition hover:bg-[#f6121f] active:scale-[0.98]"
+                  className="mt-6 flex items-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-[14px] font-bold text-[#07080f] shadow-[0_8px_30px_rgba(34,230,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
                 >
                   <span className="grid h-6 w-6 place-items-center rounded-full bg-white">
-                    <PlayIcon width={12} height={12} className="text-[#e50914]" />
+                    <PlayIcon width={12} height={12} className="text-[#07080f]" />
                   </span>
                   Assistir Agora
                 </button>
@@ -1945,7 +1945,7 @@ export function Player({
                     className={cn(
                       "-mb-px border-b-2 pb-2.5 text-[14px] font-bold transition",
                       detailTab === "episodios"
-                        ? "border-[#e50914] text-white"
+                        ? "border-[#22e6ff] text-white"
                         : "border-transparent text-white/45 hover:text-white/75",
                     )}
                   >
@@ -1958,7 +1958,7 @@ export function Player({
                     className={cn(
                       "-mb-px border-b-2 pb-2.5 text-[14px] font-bold transition",
                       detailTab === "saiba"
-                        ? "border-[#e50914] text-white"
+                        ? "border-[#22e6ff] text-white"
                         : "border-transparent text-white/45 hover:text-white/75",
                     )}
                   >
@@ -2076,7 +2076,7 @@ export function Player({
               if (displayCast && displayCast.length > 0) {
                 return (
                   <section className="mt-10">
-                    <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] md:text-[19px]">
+                    <h2 className="text-[15px] font-semibold tracking-wide text-[#f2f4ff] md:text-[19px]">
                       Elenco
                     </h2>
                     <div className="mt-3 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -2090,7 +2090,7 @@ export function Player({
               if (castLoading) {
                 return (
                   <section className="mt-10">
-                    <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] md:text-[19px]">
+                    <h2 className="text-[15px] font-semibold tracking-wide text-[#f2f4ff] md:text-[19px]">
                       Elenco
                     </h2>
                     <div className="mt-3 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -2111,7 +2111,7 @@ export function Player({
                 categoria/gênero. Só aparece quando há pelo menos 3. */}
             {similar.length >= 3 && (
               <section className="mt-10">
-                <h2 className="text-[15px] font-semibold tracking-wide text-[#e5e5e5] md:text-[19px]">
+                <h2 className="text-[15px] font-semibold tracking-wide text-[#f2f4ff] md:text-[19px]">
                   Mais como este
                 </h2>
                 <div className="mt-3 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -2312,7 +2312,7 @@ export function Player({
                 type="button"
                 onClick={findCorrectTitle}
                 disabled={findingCorrect}
-                className="rounded-full bg-[#e50914] px-4 py-2 text-[12.5px] font-bold text-white transition disabled:opacity-60"
+                className="rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-4 py-2 text-[12.5px] font-bold text-[#07080f] transition disabled:opacity-60"
               >
                 {findingCorrect ? "Buscando…" : "Buscar o título certo"}
               </button>
@@ -2420,7 +2420,7 @@ export function Player({
 
               <div className="max-w-[42vw] rounded-full bg-black/60 px-3 py-1.5 backdrop-blur-md">
                 {isPanelTitle && (
-                  <p className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#e50914]">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#ff2bd6]">
                     Você está assistindo
                   </p>
                 )}
@@ -2497,7 +2497,7 @@ export function Player({
                   className={cn(
                     "h-1.5 w-1.5 rounded-full",
                     (nativeActive ? nativeState === "ready" : loaded)
-                      ? "bg-[#46d369]"
+                      ? "bg-[#25d366]"
                       : "bg-amber-400",
                   )}
                 />
@@ -2534,7 +2534,7 @@ export function Player({
                     title={
                       <span className="flex items-center gap-1.5">
                         Painel
-                        <span className="rounded-sm bg-[#46d369] px-1 py-[1px] text-[8px] font-bold uppercase tracking-wide text-black">
+                        <span className="rounded-sm bg-[#25d366] px-1 py-[1px] text-[8px] font-bold uppercase tracking-wide text-black">
                           Conectado
                         </span>
                         <span className="rounded-sm bg-white/15 px-1 py-[1px] text-[8px] font-bold uppercase tracking-wide text-white/80">
@@ -2902,7 +2902,7 @@ export function Player({
                         {item.name}
                       </span>
                       <span className="mt-0.5 flex items-center gap-1 text-[9px] text-white/45">
-                        <span className="font-semibold text-[#46d369]">{item.match}% match</span>
+                        <span className="font-semibold text-[#25d366]">{item.match}% match</span>
                         <span>·</span>
                         <span className="truncate">{shortMeta(item)}</span>
                       </span>
@@ -2958,7 +2958,7 @@ export function Player({
             aria-label="Episódios"
             data-tv-player-overlay="true"
             data-tv-scope="true"
-            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[46vh] w-full flex-col overflow-hidden rounded-t-2xl border border-t border-white/10 bg-[#141414] shadow-[0_-12px_48px_rgba(0,0,0,0.6)] md:max-h-[52vh]"
+            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[46vh] w-full flex-col overflow-hidden rounded-t-2xl border border-t border-white/10 bg-[#0f1220] shadow-[0_-12px_48px_rgba(0,0,0,0.6)] md:max-h-[52vh]"
           >
             <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-white/25" />
             <div className="flex items-start justify-between gap-3 px-4 pb-1 pt-3 md:px-6">

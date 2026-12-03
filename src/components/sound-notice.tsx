@@ -44,7 +44,7 @@ export function SoundNotice() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -14 }}
           transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-x-3 top-3 z-[130] mx-auto flex max-w-[560px] items-center gap-2.5 rounded-lg border border-white/12 bg-[#181818]/97 px-3 py-2.5 shadow-2xl backdrop-blur-xl md:inset-x-auto md:right-4 md:top-4"
+          className="fixed inset-x-3 top-3 z-[130] mx-auto flex max-w-[560px] items-center gap-2.5 rounded-lg border border-white/12 bg-[#0f1220]/97 px-3 py-2.5 shadow-2xl backdrop-blur-xl md:inset-x-auto md:right-4 md:top-4"
         >
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 text-white/80">
             <MuteIcon width={15} height={15} />

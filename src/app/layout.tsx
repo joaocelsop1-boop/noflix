@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { cookies, headers } from "next/headers";
-import "@fontsource-variable/inter";
-import "@fontsource/anton/400.css";
+import "@fontsource/barlow/400.css";
+import "@fontsource/barlow/600.css";
+import "@fontsource/barlow/700.css";
+import "@fontsource/bebas-neue/400.css";
 import "./globals.css";
 import { StoreProvider } from "@/components/store";
 import { TvModeProvider } from "@/components/tv-mode-provider";
@@ -24,7 +26,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#000000",
+  themeColor: "#07080f",
 };
 
 /**
@@ -42,16 +44,16 @@ export const viewport: Viewport = {
  * nome ainda sobe, brilha e some — só mais rápido.
  */
 const CRITICAL_CSS = `
-html,body{background:#141414;color:#fff;margin:0;min-height:100%}
+html,body{background:#07080f;color:#f2f4ff;margin:0;min-height:100%}
 #nf-boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#000;animation:nf-boot-out .4s ease-in .9s forwards}
 #nf-boot.nf-boot-gone{display:none!important}
-.nf-boot-glow{position:absolute;width:70vmin;height:70vmin;border-radius:9999px;background:rgba(229,9,20,.35);filter:blur(130px);opacity:0;animation:nf-boot-glow 1.3s ease-in-out forwards}
+.nf-boot-glow{position:absolute;width:70vmin;height:70vmin;border-radius:9999px;background:rgba(34,230,255,.35);filter:blur(130px);opacity:0;animation:nf-boot-glow 1.3s ease-in-out forwards}
 .nf-boot-bars{position:absolute;display:flex;align-items:center;gap:8px;height:120px}
-.nf-boot-bars i{display:block;width:14px;height:100%;border-radius:2px;background:#e50914;transform:scaleY(0);transform-origin:center;animation:nf-boot-bar .9s ease-in-out forwards}
+.nf-boot-bars i{display:block;width:14px;height:100%;border-radius:2px;background:#22e6ff;transform:scaleY(0);transform-origin:center;animation:nf-boot-bar .9s ease-in-out forwards}
 .nf-boot-bars i:nth-child(2){animation-delay:.06s}
 .nf-boot-bars i:nth-child(3){animation-delay:.12s}
 .nf-boot-word{position:absolute;margin-top:190px;font-family:var(--font-display);font-size:clamp(28px,6vw,54px);letter-spacing:.42em;text-indent:.42em;color:#fff;opacity:0;animation:nf-boot-word 1.3s cubic-bezier(.2,.8,.2,1) forwards}
-.nf-boot-rule{position:absolute;height:2px;width:0;background:linear-gradient(90deg,transparent,#e50914,transparent);animation:nf-boot-rule .9s ease-in-out .2s forwards}
+.nf-boot-rule{position:absolute;height:2px;width:0;background:linear-gradient(90deg,transparent,#22e6ff,#ff2bd6,transparent);animation:nf-boot-rule .9s ease-in-out .2s forwards}
 @keyframes nf-boot-bar{0%{transform:scaleY(0);opacity:0}32%{transform:scaleY(1);opacity:1}66%{transform:scaleY(1);opacity:1}100%{transform:scaleY(0);opacity:0}}
 @keyframes nf-boot-glow{0%{opacity:0;transform:scale(.6)}40%{opacity:.6}75%{opacity:.35;transform:scale(1.12)}100%{opacity:0;transform:scale(1.5)}}
 @keyframes nf-boot-word{0%{opacity:0;transform:translateY(16px) scale(.94)}36%{opacity:1;transform:translateY(0) scale(1)}76%{opacity:1;transform:scale(1.03)}100%{opacity:0;transform:scale(1.12)}}
@@ -150,7 +152,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
          existe no globals.css e passa a valer desde a primeira tinta. O
          `isTv` aqui é o mesmo do tudoTV3 (header x-nf-tv + UA). */
       className={isTv ? "tv-mode" : undefined}
-      style={{ backgroundColor: "#141414", colorScheme: "dark" }}
+      style={{ backgroundColor: "#07080f", colorScheme: "dark" }}
     >
       <head>
         {/* tudo27 (item 3): listeners de erro de chunk instalados ANTES de
@@ -268,7 +270,7 @@ window.addEventListener('load',function(){
             stylesheet, before hydration, before any script */}
         <style dangerouslySetInnerHTML={{ __html: CRITICAL_CSS }} />
       </head>
-      <body className="min-h-screen bg-[#0f1220] text-white antialiased">
+      <body className="min-h-screen bg-[#07080f] text-[#f2f4ff] antialiased">
         {/* tudo25: reload guardado quando um chunk pós-deploy falha —
             o "Application error" do login na primeira tentativa. */}
         <ChunkReload />

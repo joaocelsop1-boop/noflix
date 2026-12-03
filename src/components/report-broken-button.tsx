@@ -171,7 +171,7 @@ export function ReportBrokenButton({
         onPointerUp={(event) => event.stopPropagation()}
         onTouchStart={(event) => event.stopPropagation()}
         disabled={state === "sending"}
-        className="w-full rounded-xl bg-[#e50914] px-5 py-3.5 text-[15px] font-bold leading-snug text-white shadow-lg transition hover:bg-[#f6121d] active:scale-[0.99] disabled:opacity-60"
+        className="w-full rounded-xl bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-5 py-3.5 text-[15px] font-bold leading-snug text-[#07080f] shadow-lg transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
       >
         {state === "sending"
           ? "Enviando aviso…"

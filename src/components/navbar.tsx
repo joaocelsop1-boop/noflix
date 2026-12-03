@@ -164,7 +164,7 @@ export function Navbar() {
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "tv-nav-link focus-brand whitespace-nowrap transition-colors duration-200",
-                    active ? "font-semibold text-white" : "text-[#e5e5e5]/85 hover:text-white",
+                    active ? "font-semibold text-white" : "text-[#f2f4ff]/85 hover:text-white",
                   )}
                 >
                   {link.label}
@@ -245,7 +245,7 @@ export function Navbar() {
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
                   data-tv-menu-open
-                  className="absolute right-0 top-12 w-[320px] overflow-hidden rounded-md border border-white/15 bg-[#191919]/98 py-2 shadow-2xl backdrop-blur-xl"
+                  className="absolute right-0 top-12 w-[320px] overflow-hidden rounded-md border border-white/15 bg-[#0f1220]/98 py-2 shadow-2xl backdrop-blur-xl"
                 >
                   <p className="px-4 pb-2 text-xs uppercase tracking-[0.18em] text-white/40">
                     Novidades do servidor
@@ -277,7 +277,7 @@ export function Navbar() {
                         }}
                         className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-white/5"
                       >
-                        <span className="relative h-14 w-10 shrink-0 overflow-hidden rounded bg-[#222]">
+                        <span className="relative h-14 w-10 shrink-0 overflow-hidden rounded bg-[#0f1220]">
                           {t.poster ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
@@ -316,7 +316,7 @@ export function Navbar() {
             >
               <ProfileAvatar
                 avatar={hydrated && profile ? profile.avatar : "robot"}
-                accent={hydrated && profile ? profile.accent : "#e50914"}
+                accent={hydrated && profile ? profile.accent : "#22e6ff"}
                 rounded="rounded"
                 className="h-8 w-8"
                 kids={hydrated && profile?.kids}
@@ -336,7 +336,7 @@ export function Navbar() {
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
                   data-tv-menu-open
-                  className="absolute right-0 top-12 w-[240px] overflow-hidden rounded-md border border-white/15 bg-[#191919]/98 shadow-2xl backdrop-blur-xl"
+                  className="absolute right-0 top-12 w-[240px] overflow-hidden rounded-md border border-white/15 bg-[#0f1220]/98 shadow-2xl backdrop-blur-xl"
                 >
                   {/* conta do painel: nome + plano + validade + sair */}
                   {panelUser ? (

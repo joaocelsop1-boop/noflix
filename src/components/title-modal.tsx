@@ -175,7 +175,7 @@ function ModalBody({
         exit={{ opacity: 0, y: 20, scale: 0.97 }}
         transition={{ type: "spring", stiffness: 260, damping: 28 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-none bg-[#181818] shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)] md:rounded-lg"
+        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-none bg-[#0f1220] shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)] md:rounded-lg"
       >
         {/* header */}
         <div className="relative h-[300px] w-full overflow-hidden md:h-[420px]">
@@ -189,14 +189,14 @@ function ModalBody({
               style={{ background: `linear-gradient(120deg, ${title.accent}22, transparent 65%)` }}
             />
           </div>
-          <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/30 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#181818]/90 via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0f1220] via-[#0f1220]/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0f1220]/90 via-transparent to-transparent" />
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#181818]/90 text-white transition hover:bg-black"
+            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#0f1220]/90 text-white transition hover:bg-black"
           >
             <CloseIcon width={20} height={20} />
           </button>
@@ -249,7 +249,7 @@ function ModalBody({
         <div className="grid gap-6 px-5 pb-6 pt-4 md:grid-cols-[1.6fr_1fr] md:px-9">
           <div>
             <div className="flex flex-wrap items-center gap-3 text-[13px]">
-              <span className="font-semibold text-[#46d369]">{title.match}% Match</span>
+              <span className="font-semibold text-[#25d366]">{title.match}% Match</span>
               <span className="text-white/80">{title.year}</span>
               <span className="rounded border border-white/40 px-1.5 py-[1px] text-[11px] uppercase text-white/80">
                 {title.maturity}
@@ -343,7 +343,7 @@ function ModalBody({
                     className="group flex w-full items-center gap-4 px-1 py-4 text-left transition hover:bg-white/[0.04]"
                   >
                     <span className="w-5 shrink-0 text-center text-sm text-white/50">{ep.number}</span>
-                    <span className="relative h-12 w-[84px] shrink-0 overflow-hidden rounded bg-[#222] md:h-14 md:w-[100px]">
+                    <span className="relative h-12 w-[84px] shrink-0 overflow-hidden rounded bg-[#0f1220] md:h-14 md:w-[100px]">
                       <span className="absolute inset-0 opacity-90">
                         <EpisodeStill
                           tmdbId={title.tmdbId}
@@ -591,7 +591,7 @@ function PanelModalBody({
         exit={{ opacity: 0, y: 20, scale: 0.97 }}
         transition={{ type: "spring", stiffness: 260, damping: 28 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-none bg-[#181818] shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)] md:rounded-lg"
+        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-none bg-[#0f1220] shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)] md:rounded-lg"
       >
         {/* header */}
         <div className="relative h-[300px] w-full overflow-hidden md:h-[420px]">
@@ -599,16 +599,16 @@ function PanelModalBody({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={bg} alt="" className="absolute inset-0 h-full w-full object-cover" />
           ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-[#2a2a2a] via-[#181818] to-black" />
+            <div className="absolute inset-0 bg-gradient-to-br from-[#1b2036] via-[#0f1220] to-[#07080f]" />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/30 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#181818]/90 via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0f1220] via-[#0f1220]/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0f1220]/90 via-transparent to-transparent" />
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#181818]/90 text-white transition hover:bg-black"
+            className="focus-brand absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-[#0f1220]/90 text-white transition hover:bg-black"
           >
             <CloseIcon width={20} height={20} />
           </button>
@@ -687,7 +687,7 @@ function SimilarCard({ slug }: { slug: string }) {
       <div className="p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] font-medium text-white">{t.name}</span>
-          <span className="shrink-0 text-[11px] font-semibold text-[#46d369]">{t.match}%</span>
+          <span className="shrink-0 text-[11px] font-semibold text-[#25d366]">{t.match}%</span>
         </div>
         <p className="mt-1 text-[10.5px] text-white/45">
           {t.year} · {shortMeta(t)} · {t.maturity}

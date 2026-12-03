@@ -14,7 +14,7 @@ import { prefetchPanelStream } from "@/lib/stream-prefetch";
 import type { CatalogueEntry } from "@/lib/catalogue";
 
 const genreColors = [
-  "#e50914",
+  "#22e6ff",
   "#1f6feb",
   "#7a1fa2",
   "#0f9d58",
@@ -356,7 +356,7 @@ export function SearchOverlay() {
                           onClick={() => openResult(entry)}
                           className="group flex items-center gap-3 rounded-md p-2 text-left transition hover:bg-white/5"
                         >
-                          <span className="relative h-20 w-[56px] shrink-0 overflow-hidden rounded bg-[#222]">
+                          <span className="relative h-20 w-[56px] shrink-0 overflow-hidden rounded bg-[#0f1220]">
                             {entry.poster ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
@@ -424,7 +424,7 @@ export function SearchOverlay() {
                 </p>
                 {navigating && (
                   <div className="mb-5 flex items-center gap-3 text-sm text-white/70" aria-live="polite">
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-[#e50914]" />
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-[#22e6ff]" />
                     Abrindo o título — um instante…
                   </div>
                 )}
@@ -450,7 +450,7 @@ export function SearchOverlay() {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: Math.min(i * 0.02, 0.3), duration: 0.3 }}
                         onClick={() => openResult(entry)}
-                        className="group relative aspect-[2/3] overflow-hidden rounded-[4px] bg-[#222] ring-1 ring-white/5 transition duration-300 hover:z-10 hover:ring-white/40"
+                        className="group relative aspect-[2/3] overflow-hidden rounded-[4px] bg-[#0f1220] ring-1 ring-white/5 transition duration-300 hover:z-10 hover:ring-white/40"
                       >
                         {entry.poster ? (
                           // eslint-disable-next-line @next/next/no-img-element

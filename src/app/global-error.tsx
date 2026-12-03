@@ -117,11 +117,11 @@ export default function GlobalError({
         <body className="min-h-screen bg-[#0d1526] text-white antialiased">
           <main className="grid min-h-screen place-items-center px-6 text-center">
             <div className="max-w-md">
-              <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#e50914]">
+              <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#ff6b6b]">
                 CinePlus
               </p>
               <div
-                className="mx-auto mt-6 h-10 w-10 animate-spin rounded-full border-[3px] border-white/15 border-t-[#e50914]"
+                className="mx-auto mt-6 h-10 w-10 animate-spin rounded-full border-[3px] border-white/15 border-t-[#ff6b6b]"
                 aria-hidden="true"
               />
               <h1 className="mt-5 text-xl font-bold">Carregando…</h1>
@@ -143,7 +143,7 @@ export default function GlobalError({
       <body className="min-h-screen bg-[#0d1526] text-white antialiased">
         <main className="grid min-h-screen place-items-center px-6 text-center">
           <div className="max-w-md">
-            <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#e50914]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#ff6b6b]">
               CinePlus
             </p>
             <h1 className="mt-3 text-2xl font-bold">Algo deu errado ao carregar</h1>
@@ -155,7 +155,7 @@ export default function GlobalError({
               <button
                 type="button"
                 onClick={() => reset()}
-                className="rounded-full bg-[#e50914] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#f6121f]"
+                className="rounded-full bg-[linear-gradient(90deg,#22e6ff,#ff2bd6)] px-6 py-3 text-sm font-bold text-[#07080f] transition hover:brightness-110"
               >
                 Tentar novamente
               </button>
