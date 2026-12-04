@@ -136,6 +136,48 @@ const write = (key: string, value: unknown) => {
   }
 };
 
+const remove = (key: string) => {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+};
+
+/**
+ * tudoFixHistorico (2026-12-03): o "Continuar assistindo" e a "Minha lista"
+ * viviam só no localStorage com chaves globais (nf.progress / nf.mylist),
+ * sem vínculo com a conta logada — um acesso novo aberto no mesmo navegador
+ * via o histórico de quem usou antes. Ao entrar, compara a conta logada com
+ * a última conta registrada (nf.lastUser): se mudou (ou se não há registro —
+ * dados de antes deste fix, dono desconhecido), apaga o progresso e a lista
+ * e grava a conta atual. Quem entra sempre recarrega a página, então a
+ * store hidrata já com os dados certos.
+ */
+export function syncLocalDataForUser(email: string): void {
+  if (typeof window === "undefined") return;
+  const current = email.trim().toLowerCase();
+  if (!current) return;
+  try {
+    const last = read<string | null>("nf.lastUser", null);
+    if (last !== current) {
+      remove("nf.progress");
+      remove("nf.mylist");
+      write("nf.lastUser", current);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Apaga o histórico/lista locais e o marcador de conta (logout). */
+export function clearLocalUserData(): void {
+  if (typeof window === "undefined") return;
+  remove("nf.progress");
+  remove("nf.mylist");
+  remove("nf.lastUser");
+}
+
 const EMOJI_TO_AVATAR: Record<string, AvatarId> = {
   "🍿": "reel",
   "🎬": "reel",

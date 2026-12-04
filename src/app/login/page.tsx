@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Wordmark } from "@/components/wordmark";
-import { ensureDefaultProfile } from "@/components/store";
+import { ensureDefaultProfile, syncLocalDataForUser } from "@/components/store";
 import { fetchPanelMe, panelLogin, panelRegister } from "@/lib/panel";
 import { appUrl } from "@/lib/paths";
 import { usePanelMe } from "@/lib/use-panel-me";
@@ -134,6 +134,9 @@ export default function LoginPage() {
       .then((me) => {
         if (!alive) return;
         if (me?.loggedIn) {
+          /* tudoFixHistorico: sessão restaurada num navegador que pode ter
+             dados de outra conta — sincroniza antes de navegar. */
+          if (me.user?.email) syncLocalDataForUser(me.user.email);
           /* tudo34: garante o perfil local antes de sair daqui, e navega
              por recarregamento total para a store hidratar já com ele —
              senão o portão de perfis apareceria sobre a Início. */
@@ -163,6 +166,9 @@ export default function LoginPage() {
           setError(result.error ?? "E-mail ou senha inválidos.");
           return;
         }
+        /* tudoFixHistorico: outra conta neste navegador? Limpa o histórico
+           e a lista da conta anterior antes de entrar. */
+        syncLocalDataForUser(result.user?.email ?? email.trim());
         // tudo34: perfil local padrão antes de navegar — sem ele, o portão
         // de perfis ("Who's watching?") cobriria a Início no primeiro acesso.
         ensureDefaultProfile(result.user?.name);
@@ -185,6 +191,9 @@ export default function LoginPage() {
           setError(result.error ?? "Não foi possível criar a conta.");
           return;
         }
+        /* tudoFixHistorico: conta nova — o navegador não pode ter nada
+           dela; limpa qualquer histórico/lista anterior. */
+        syncLocalDataForUser(result.user?.email ?? email.trim());
         ensureDefaultProfile(name.trim());
         // tudoTV5 (Voltar): replace, não href — mesmo motivo dos dois
         // redirects acima: o /login não fica no histórico.

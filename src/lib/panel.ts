@@ -281,6 +281,20 @@ export async function panelLogout(): Promise<void> {
     await fetch(apiUrl("/api/panel/logout"), { method: "POST" });
   } catch {
     /* sair localmente mesmo se a rota falhar */
+  } finally {
+    /* tudoFixHistorico: o histórico/lista são por navegador (localStorage)
+       — sem limpar aqui, o próximo acesso no mesmo navegador veria o
+       "Continuar assistindo" de quem saiu. As chaves vivem em
+       components/store.tsx (syncLocalDataForUser / nf.lastUser). */
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem("nf.progress");
+        window.localStorage.removeItem("nf.mylist");
+        window.localStorage.removeItem("nf.lastUser");
+      }
+    } catch {
+      /* ignore */
+    }
   }
 }
 
